@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% load static wms_extras %}
+{% block title %}{{ doc_type_label }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ doc_type_label }}</h1>
+    <div class="subtitle">
+      {% if mode == "edit" %}ویرایش پیش‌نویس سند {{ document.number }}
+      {% else %}شماره داخلی سند پس از ذخیره پیش‌نویس ساخته می‌شود.{% endif %}
+    </div>
+  </div>
+  <div class="page-actions">
+    {% if mode == "edit" %}
+      <a class="btn btn-ghost" href="{% url 'inventory:document_confirm' document.pk %}">انصراف</a>
+    {% else %}
+      <a class="btn btn-ghost" href="{% url 'inventory:document_list' %}">بازگشت به اسناد</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if is_issue %}
+  <div class="message message-info">
+    این سند تا زمان «ثبت قطعی» روی موجودی اثر ندارد. موجودی فعلی هر کالا در فرم نمایش داده می‌شود.
+  </div>
+{% elif is_opening %}
+  <div class="message message-info">
+    موجودی افتتاحیه برای ثبت نتیجه شمارش فیزیکی در شروع کار است. ثبت قطعی آن فقط توسط نقش «مدیر» انجام می‌شود.
+  </div>
+{% elif is_adjustment %}
+  <div class="message message-info">
+    اصلاح موجودی پس از ثبت قطعی قابل حذف یا ویرایش نیست. علت اصلاح الزامی است و می‌توانید به سند قبلی ارجاع دهید.
+  </div>
+{% endif %}
+
+{{ item_meta_json|json_script:"item-meta" }}
+
+<form method="post" id="document-form" novalidate
+      data-doc-type="{{ doc_type }}"
+      data-units-url="{% url 'inventory:item_units_api' 0 %}">
+  {% csrf_token %}
+  <input type="hidden" name="submission_token" value="{{ document.submission_token }}">
+
+  <div class="card">
+    <h2>اطلاعات سند</h2>
+    <div class="form-row">
+      {% include "partials/_field.html" with field=header_form.date %}
+      {% include "partials/_field.html" with field=header_form.paper_number %}
+      {% if header_form.recipient_name %}{% include "partials/_field.html" with field=header_form.recipient_name %}{% endif %}
+      {% if header_form.issue_reason %}{% include "partials/_field.html" with field=header_form.issue_reason %}{% endif %}
+      {% if header_form.adjustment_reason %}{% include "partials/_field.html" with field=header_form.adjustment_reason %}{% endif %}
+      {% if header_form.related_document %}{% include "partials/_field.html" with field=header_form.related_document %}{% endif %}
+    </div>
+    {% include "partials/_field.html" with field=header_form.note %}
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2 class="mb-0">اقلام سند</h2>
+      <button type="button" class="btn btn-sm" id="add-line-btn">＋ افزودن قلم</button>
+    </div>
+
+    {{ formset.management_form }}
+    {% if formset.non_form_errors %}
+      <div class="message message-error">
+        {% for error in formset.non_form_errors %}{{ error }}<br>{% endfor %}
+      </div>
+    {% endif %}
+
+    <div id="line-container">
+      {% for form in formset %}
+        {% include "inventory/_line_form.html" with form=form line_index=forloop.counter0 line_number=forloop.counter %}
+      {% endfor %}
+    </div>
+
+    <template id="empty-line-template">
+      {% include "inventory/_line_form.html" with form=formset.empty_form line_index="__prefix__" line_number="__prefix__" %}
+    </template>
+
+    <div class="sticky-actions">
+      <button type="submit" class="btn btn-primary btn-lg">ذخیره پیش‌نویس و بررسی نهایی</button>
+      <span class="help-text">پس از این مرحله، خلاصه سند را می‌بینید و سپس ثبت قطعی می‌کنید.</span>
+    </div>
+  </div>
+</form>
+{% endblock %}
+
+{% block extra_scripts %}
+  <script src="{% static 'js/document_form.js' %}"></script>
+{% endblock %}

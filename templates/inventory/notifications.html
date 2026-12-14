@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>اعلان‌های درخواست کالا</h1>
+<ul>{% for row in rows %}
+  <li>{{ row.event.at|date:"Y-m-d H:i:s T" }} — {{ row.event.record }} — {{ row.event.status_label }}</li>
+{% empty %}<li>اعلانی ثبت نشده است.</li>{% endfor %}</ul>
+{% endblock %}

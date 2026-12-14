@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}کاربران{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{% if user.is_manager_role %}مدیران میانی{% else %}کاربران زیرمجموعه{% endif %}</h1>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-primary" href="{% url 'accounts:user_create' %}">کاربر جدید</a>
+  </div>
+</div>
+<div class="card">
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>نام کاربری</th><th>نام</th><th>نقش</th><th>وضعیت</th><th>آخرین ورود</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+          <tr>
+            <td>{{ u.username }}</td>
+            <td>{{ u.display_name }}</td>
+            <td><span class="badge role-{{ u.role }}">{{ u.role_label }}</span></td>
+            <td>{% if u.is_active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge badge-muted">غیرفعال</span>{% endif %}</td>
+            <td class="small muted">{{ u.last_login|default:"—" }}</td>
+            <td><a class="btn btn-sm btn-ghost" href="{% url 'accounts:user_edit' u.pk %}">ویرایش</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6" class="table-empty">کاربری ثبت نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% if employees and managers %}
+<form method="post" action="{% url 'accounts:transfer' %}" class="card">
+  {% csrf_token %}
+  <h2>انتقال کاربر به مدیر میانی</h2>
+  <label>کاربر <select required name="employee">{% for employee in employees %}<option value="{{ employee.pk }}">{{ employee.display_name }} ({{ employee.supervisor|default:"بدون مدیر" }})</option>{% endfor %}</select></label>
+  <label>مدیر جدید <select required name="manager">{% for manager in managers %}<option value="{{ manager.pk }}">{{ manager.display_name }}</option>{% endfor %}</select></label>
+  <button type="submit" class="btn btn-primary">انتقال</button>
+</form>
+{% endif %}
+{% endblock %}

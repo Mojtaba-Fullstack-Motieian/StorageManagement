@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ title }}</h1>
+<form method="post" class="card">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}{% include "partials/_field.html" %}{% endfor %}
+  <button class="btn btn-primary" type="submit">ذخیره</button>
+</form>
+{% if projects %}<ul>{% for project in projects %}
+  <li><a href="{% url 'inventory:project_edit' project.pk %}">{{ project.code }} — {{ project.name }}</a> — {{ project.is_active|yesno:"فعال,غیرفعال" }}</li>
+{% endfor %}</ul>{% endif %}
+{% if tasks %}<ul>{% for task in tasks %}
+  <li><a href="{% url 'inventory:task_edit' task.pk %}">{{ task.project.name }} — {{ task.name }}</a> — {{ task.is_active|yesno:"فعال,غیرفعال" }}</li>
+{% endfor %}</ul>{% endif %}
+{% endblock %}

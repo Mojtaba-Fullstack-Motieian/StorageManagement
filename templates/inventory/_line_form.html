@@ -1,0 +1,71 @@
+{% load wms_extras %}
+<div class="line-card" data-line-index="{{ line_index }}">
+  <div class="line-head">
+    <span class="line-title">قلم <span data-role="line-number">{{ line_number }}</span></span>
+    <div class="flex-between">
+      <span class="stock-hint" data-role="hint"></span>
+      <button type="button" class="btn btn-sm btn-ghost" data-action="remove-line">حذف قلم</button>
+    </div>
+  </div>
+
+  {{ form.id }}
+  {{ form.direction }}
+  {{ form.serials_json }}
+  {{ form.units_json }}
+  <span hidden data-role="delete-holder">{{ form.DELETE }}</span>
+
+  <div class="line-grid">
+    <div class="field {% if form.item.errors %}has-error{% endif %}">
+      <label>کالا</label>
+      <input type="text" class="form-input" data-role="item-filter" placeholder="جست‌وجوی سریع کالا…" autocomplete="off">
+      {{ form.item }}
+      {% for error in form.item.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
+    </div>
+    <div class="field {% if form.quantity.errors %}has-error{% endif %}">
+      <label>مقدار</label>
+      {{ form.quantity }}
+      {% for error in form.quantity.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
+    </div>
+    {% if not form.direction.is_hidden %}
+      <div class="field {% if form.direction.errors %}has-error{% endif %}">
+        <label>جهت</label>
+        {{ form.direction }}
+        {% for error in form.direction.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
+      </div>
+    {% endif %}
+    <div class="field {% if form.note.errors %}has-error{% endif %}">
+      <label>توضیح قلم</label>
+      {{ form.note }}
+      {% for error in form.note.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
+    </div>
+  </div>
+
+  <div class="line-extra" data-role="serial-block" hidden>
+    <div class="flex-between">
+      <strong>قطعه‌های ورودی</strong>
+      <span class="small muted">تعداد قطعه: <span data-role="serial-count">0</span></span>
+    </div>
+    <p class="help-text">
+      برای هر قطعه در ثبت قطعی، یک شناسه داخلی یکتا ساخته می‌شود.
+      شماره سریال کارخانه اختیاری است و در فیلدی جدا ثبت می‌شود.
+    </p>
+    <div class="serial-list" data-role="serial-list"></div>
+    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn btn-sm" data-action="add-serial">افزودن قطعه</button>
+      <button type="button" class="btn btn-sm" data-action="add-serial-5">افزودن ۵ قطعه</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-action="clear-serials">پاک‌کردن</button>
+    </div>
+  </div>
+
+  <div class="line-extra" data-role="unit-block" hidden>
+    <div class="flex-between">
+      <strong>انتخاب قطعه‌های موجود همان کالا</strong>
+      <span class="small muted">انتخاب‌شده: <span data-role="unit-count">0</span></span>
+    </div>
+    <p class="help-text">
+      فقط قطعه‌های موجود همین کالا قابل انتخاب‌اند. تعداد خروج از تعداد قطعه‌های انتخاب‌شده به دست می‌آید.
+    </p>
+    <input type="search" class="form-input" data-role="unit-search" placeholder="جست‌وجوی شناسه داخلی یا شماره سریال…" autocomplete="off">
+    <div class="unit-picker" data-role="unit-list"><span class="muted small">در حال بارگذاری…</span></div>
+  </div>
+</div>

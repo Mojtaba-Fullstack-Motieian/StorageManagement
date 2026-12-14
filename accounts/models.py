@@ -1,0 +1,63 @@
+"""کاربران سامانه و نقش‌های دسترسی."""
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class Role(models.TextChoices):
+    MANAGER = "manager", "مدیر (نیازمند تعیین نقش)"
+    STOREKEEPER = "storekeeper", "انباردار"
+    VIEWER = "viewer", "مشاهده‌گر (نیازمند تعیین نقش)"
+    EMPLOYEE = "employee", "کاربر عادی"
+    MIDDLE = "middle", "مدیر میانی"
+    CEO = "ceo", "مدیرعامل"
+
+
+class User(AbstractUser):
+    """کاربر سامانه با یک نقش ثابت."""
+
+    role = models.CharField(
+        "نقش", max_length=20, choices=Role.choices, default=Role.VIEWER
+    )
+    phone = models.CharField("تلفن", max_length=20, blank=True)
+    signature_png = models.BinaryField(null=True, editable=False)
+    supervisor = models.ForeignKey(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="subordinates"
+    )
+
+    class Meta:
+        verbose_name = "کاربر"
+        verbose_name_plural = "کاربران"
+
+    def __str__(self) -> str:
+        return self.display_name
+
+    @property
+    def display_name(self) -> str:
+        return self.get_full_name() or self.username
+
+    @property
+    def role_label(self) -> str:
+        return self.get_role_display()
+
+    # --- مجوزهای دامنه‌ای (کنترل سمت سرور) ---------------------------------
+    @property
+    def is_manager_role(self) -> bool:
+        return self.role == Role.CEO
+
+    @property
+    def can_post_inout(self) -> bool:
+        """ثبت قطعی رسید ورود و حواله خروج."""
+        return self.is_active and self.role == Role.STOREKEEPER
+
+    @property
+    def can_post_admin_documents(self) -> bool:
+        """ثبت قطعی موجودی افتتاحیه و اصلاح موجودی: فقط مدیر."""
+        return self.can_post_inout
+
+    @property
+    def can_manage_users(self) -> bool:
+        return self.role in (Role.CEO, Role.MIDDLE)
+
+    @property
+    def is_viewer_only(self) -> bool:
+        return not self.can_post_inout

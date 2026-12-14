@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ title }}</h1></div>
+  <div class="page-actions">
+    {% if item %}<a class="btn btn-ghost" href="{% url 'inventory:item_detail' item.pk %}">بازگشت به کالا</a>
+    {% else %}<a class="btn btn-ghost" href="{% url 'inventory:item_list' %}">بازگشت به فهرست</a>{% endif %}
+  </div>
+</div>
+
+{% if item and item.has_posted_movements %}
+  <div class="message message-warning">
+    این کالا گردش قطعی دارد؛ بنابراین حالت رهگیری قابل تغییر نیست. تغییر موجودی هم فقط با سند قطعی انجام می‌شود.
+  </div>
+{% endif %}
+
+<div class="card" style="max-width:860px">
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {% for error in form.non_field_errors %}<div class="message message-error">{{ error }}</div>{% endfor %}
+    <div class="form-row">
+      {% include "partials/_field.html" with field=form.name %}
+      {% include "partials/_field.html" with field=form.internal_code %}
+      {% include "partials/_field.html" with field=form.manufacturer_model_code %}
+      {% include "partials/_field.html" with field=form.unit %}
+      {% include "partials/_field.html" with field=form.min_stock %}
+      {% include "partials/_field.html" with field=form.tracking_mode %}
+      {% include "partials/_field.html" with field=form.consumable %}
+      {% include "partials/_field.html" with field=form.project_related %}
+      {% include "partials/_field.html" with field=form.project %}
+      {% include "partials/_field.html" with field=form.approval_policy %}
+    </div>
+    <div class="form-row">
+      {% include "partials/_field.html" with field=form.note %}
+    </div>
+    {% include "partials/_check.html" with field=form.is_active %}
+    <hr class="divider">
+    <button type="submit" class="btn btn-primary">ذخیره کالا</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}بررسی نهایی سند {{ document.number }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>بررسی نهایی سند {{ document.number }}</h1>
+    <div class="subtitle">{{ document.get_doc_type_display }} — تاریخ {{ document.date|jalali }}</div>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-ghost" href="{% url 'inventory:document_edit' document.pk %}">بازگشت و ویرایش</a>
+    <a class="btn btn-ghost" href="{% url 'inventory:document_detail' document.pk %}">مشاهده سند</a>
+  </div>
+</div>
+
+<div class="card">
+  <h2>خلاصه سند</h2>
+  <dl class="detail-list">
+    <div><dt>نوع سند</dt><dd>{{ document.get_doc_type_display }}</dd></div>
+    <div><dt>شماره داخلی</dt><dd>{{ document.number }}</dd></div>
+    <div><dt>تاریخ</dt><dd>{{ document.date|jalali }}</dd></div>
+    <div><dt>برگه کاغذی</dt><dd>{{ document.paper_number|default:"—" }}</dd></div>
+    {% if document.recipient_name %}<div><dt>تحویل‌گیرنده</dt><dd>{{ document.recipient_name }}</dd></div>{% endif %}
+    {% if document.issue_reason %}<div><dt>علت خروج</dt><dd>{{ document.issue_reason }}</dd></div>{% endif %}
+    {% if document.adjustment_reason %}<div><dt>علت اصلاح</dt><dd>{{ document.adjustment_reason }}</dd></div>{% endif %}
+    {% if document.related_document %}<div><dt>سند مرتبط</dt><dd>{{ document.related_document.number }}</dd></div>{% endif %}
+    <div><dt>تعداد اقلام</dt><dd>{{ summary|length }}</dd></div>
+  </dl>
+</div>
+
+<div class="card">
+  <h2>اقلام و اثر آن‌ها بر موجودی</h2>
+  <div class="summary-list">
+    {% for row in summary %}
+      <div class="summary-item">
+        <div class="flex-between">
+          <span class="summary-title">
+            {% if row.signed > 0 %}<span class="badge badge-in">افزایش</span>{% else %}<span class="badge badge-out">کاهش</span>{% endif %}
+            {{ row.line.item.name }} — {{ row.effective|qty }} {{ row.line.item.get_unit_display }}
+          </span>
+          <span class="small muted">
+            موجودی فعلی: {{ row.line.item.stock|qty }} → بعد از ثبت:
+            {{ row.line.item.stock|add:row.signed|qty }}
+          </span>
+        </div>
+        {% if row.line.item.is_serial_tracked %}
+          <div class="small" style="margin-top:6px">
+            {% if row.serials %}
+              شماره سریال‌ها: {{ row.serials|join:"، " }}
+            {% elif row.unit_labels %}
+              قطعه‌های انتخابی: {{ row.unit_labels|join:"، " }}
+            {% endif %}
+          </div>
+        {% endif %}
+        {% if row.line.note %}<div class="small muted">توضیح: {{ row.line.note }}</div>{% endif %}
+      </div>
+    {% empty %}
+      <div class="message message-error">سند هیچ قلمی ندارد و قابل ثبت قطعی نیست.</div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  {% if can_post %}
+    <p>
+      با زدن دکمه «ثبت قطعی»، موجودی در یک تراکنش پایگاه‌داده تغییر می‌کند.
+      پس از ثبت قطعی امکان ویرایش یا حذف این سند وجود ندارد و اصلاح فقط با سند جدید ممکن است.
+    </p>
+    <form method="post" action="{% url 'inventory:document_post' document.pk %}">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-success btn-lg">ثبت قطعی سند و به‌روزرسانی موجودی</button>
+    </form>
+  {% else %}
+    <div class="message message-warning mb-0">
+      ثبت قطعی خروج فقط از کارتابل «آماده تحویل» ممکن است.
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

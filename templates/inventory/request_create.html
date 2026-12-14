@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>درخواست کالا از انبار</h1>
+<form class="card" method="post">
+  {% csrf_token %}{{ lines.management_form }}{{ lines.non_form_errors }}
+  <div id="request-lines">{% for line in lines %}{% include "inventory/request_line_fields.html" %}{% endfor %}</div>
+  <template id="request-line-template">{% include "inventory/request_line_fields.html" with line=lines.empty_form %}</template>
+  <button type="button" class="btn" id="add-line">افزودن قلم</button>
+  {{ form.as_p }}
+  {{ task_projects|json_script:"task-projects" }}
+  <button type="submit" class="btn btn-primary">ارسال درخواست و درج تصویر امضا</button>
+</form>
+{% endblock %}
+{% block extra_scripts %}
+<script>
+const lines = document.querySelector("#request-lines");
+const total = document.querySelector("#id_lines-TOTAL_FORMS");
+function prepare(fieldset) {
+  const removed = fieldset.querySelector('[name$="-DELETE"]');
+  fieldset.hidden = removed.checked;
+  fieldset.querySelector(".remove-line").onclick = () => {
+    removed.checked = true;
+    fieldset.hidden = true;
+    fieldset.querySelectorAll("input:not([name$='-DELETE']),textarea").forEach(field => field.disabled = true);
+  };
+}
+lines.querySelectorAll("fieldset").forEach(prepare);
+document.querySelector("#add-line").onclick = () => {
+  if (Number(total.value) >= 100) return;
+  lines.insertAdjacentHTML("beforeend", document.querySelector("#request-line-template").innerHTML.replaceAll("__prefix__", total.value));
+  total.value = Number(total.value) + 1;
+  prepare(lines.lastElementChild);
+};
+
+const projectSelect = document.querySelector("#id_project");
+const taskSelect = document.querySelector("#id_task");
+const taskProjects = JSON.parse(document.querySelector("#task-projects").textContent);
+function syncTasks() {
+  const projectId = projectSelect.value;
+  const current = taskSelect.value;
+  let valid = false;
+  for (const option of taskSelect.options) {
+    if (!option.value) continue;
+    const match = String(taskProjects[option.value]) === projectId;
+    option.hidden = !match;
+    option.disabled = !match;
+    if (match && option.value === current) valid = true;
+  }
+  if (!valid) taskSelect.value = "";
+}
+projectSelect.addEventListener("change", syncTasks);
+syncTasks();
+</script>
+{% endblock %}

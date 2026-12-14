@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>گزارش رویدادها</h1>
+<p>تاریخ و ساعت بر اساس منطقه زمانی آسیا/تهران است. در صفحه حداکثر ۲۰۰ نتیجه و در CSV همه نتایج فیلتر نمایش داده می‌شود.</p>
+<form class="card" method="get">
+  {{ form.non_field_errors }}
+  {% for field in form %}{% include "partials/_field.html" with field=field %}{% endfor %}
+  <button class="btn btn-primary">اعمال فیلتر</button>
+  <button class="btn btn-ghost" name="csv" value="1">دریافت CSV</button>
+</form>
+<table class="table"><thead><tr><th>زمان</th><th>کاربر</th><th>نوع</th><th>شماره</th><th>جزئیات</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ row.at|date:"Y-m-d H:i:s T" }}</td><td>{{ row.actor.username|default:"سامانه" }}</td><td>{{ row.kind }}</td><td>{{ row.record }}</td><td>{{ row.details }}</td></tr>
+{% empty %}<tr><td colspan="5">رویدادی یافت نشد.</td></tr>{% endfor %}
+</tbody></table>
+{% endblock %}

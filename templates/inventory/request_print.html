@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<title>فرم درخواست کالا REQ-{{ case.pk }}</title>
+<style>
+  @page { size: A4 portrait; margin: 12mm; }
+  body { font: 12px/1.6 Tahoma, Arial, sans-serif; max-width: 186mm; margin: 1rem auto; }
+  header { border-bottom: 2px solid; margin-bottom: 3mm; break-inside: avoid; }
+  h1 { font-size: 17px; text-align: center; margin: 3mm 0; }
+  header p { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1mm 4mm; margin: 2mm 0; }
+  table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+  thead { display: table-header-group; }
+  th, td { border: 1px solid #767676; padding: 5px; vertical-align: top; overflow-wrap: anywhere; }
+  th { background: #edf1f4; vertical-align: middle; }
+  tr { break-inside: avoid; }
+  td { text-align: center; }
+  td.notes, td.description { text-align: right; }
+  td:first-child, th:first-child { width: 5%; }
+  td.notes { white-space: pre-wrap; width: auto; }
+  .signatures { margin-top: 14px; }
+  .signatures h2 { font-size: 14px; margin: 0 0 2mm; break-after: avoid; }
+  .signature-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3mm; margin-bottom: 3mm; break-inside: avoid; }
+  .slot { border: 1px solid #767676; text-align: center; overflow-wrap: anywhere; }
+  .slot strong { display: block; padding: 1.5mm; background: #edf1f4; border-bottom: 1px solid #bbb; }
+  .slot img { display: block; margin: 2mm auto; width: 52mm; max-width: 95%; height: 23mm; object-fit: contain; }
+  .actions { font-size: 11px; border-top: 1px solid #bbb; padding: 1.5mm; }
+  .actions bdi { white-space: nowrap; }
+  @media print { body { max-width: none; margin: 0; } button { display: none; } }
+</style>
+<button type="button" onclick="window.print()">چاپ / ذخیره به‌صورت PDF</button>
+<header>
+  <h1>{{ company }} — فرم درخواست کالا{% if unfinished %} — در حال بررسی{% endif %}</h1>
+  <p><span>شماره: <bdi>REQ-{{ case.pk }}</bdi></span><span>تاریخ ثبت: <bdi dir="ltr">{{ case.created_at|date:"Y/m/d H:i T" }}</bdi></span>
+    <span>متقاضی: {{ case.requester.display_name }}</span><span>وضعیت: {{ status }}</span>
+    <span>پروژه: {% if case.project %}<bdi>{{ case.project.code }}</bdi> — {{ case.project.name }}{% else %}—{% endif %}</span>
+    <span>تسک: {{ case.task.name|default:"—" }}</span></p>
+</header>
+<table>
+<thead><tr><th>ردیف</th><th>شماره سریال یا شناسه قطعه</th>
+  <th>نام و مشخصات اعلام‌شده</th><th>نام کالا در سامانه</th>
+  <th>مقدار</th><th>واحد</th><th>تاریخ نیاز</th><th>وضعیت قلم</th></tr></thead>
+<tbody>
+{% for row in rows %}
+<tr><td>{{ row.position }}</td>
+  <td>{% for serial in row.serials %}<div><bdi>{{ serial }}</bdi></div>{% empty %}{% if row.item.is_serial_tracked and row.status != "delivered" %}پس از تحویل ثبت می‌شود{% else %}—{% endif %}{% endfor %}</td>
+  <td class="description">{{ row.description }}</td>
+  <td>{% if row.item %}{{ row.item.name }}{% elif row.purchase %}درخواست خرید{% else %}هنوز انتخاب نشده{% endif %}</td>
+  <td>{{ row.requested_quantity }}{% if row.quantity != row.requested_quantity %}<br>بررسی‌شده: {{ row.quantity }}{% if row.status == "delivered" %}<br>تحویلی: {{ row.quantity }}{% endif %}{% endif %}</td>
+  <td>{{ row.requested_unit }}</td><td>{{ row.needed_on|date:"Y/m/d" }}</td>
+  <td>{{ row.get_status_display }}{% if row.purchase %} — خرید{% endif %}</td></tr>
+{% if row.explanation %}<tr><td colspan="8" class="notes">توضیح قلم {{ row.position }}: {{ row.explanation }}</td></tr>{% endif %}
+{% endfor %}
+{% if case.explanation %}<tr><td colspan="8" class="notes">توضیحات: {{ case.explanation }}</td></tr>{% endif %}
+</tbody></table>
+{% if slots %}<section class="signatures"><h2>تصویر امضاهای ثبت‌شده</h2>
+  {% for slot in slots %}
+  {% if forloop.counter0|divisibleby:"2" %}<div class="signature-row">{% endif %}
+  <div class="slot">
+    <strong>{{ slot.title }}{% if slot.name %}: {{ slot.name }}{% endif %}</strong>
+    <img alt="تصویر امضای ثبت‌شده" src="data:image/png;base64,{{ slot.image }}">
+    <div class="actions">{% for position, action, at in slot.actions %}
+      <div>{{ action }}{% if slot.title != "متقاضی" %}، ردیف {{ position }}{% endif %} — <bdi dir="ltr">{{ at|date:"Y/m/d H:i:s T" }}</bdi></div>
+    {% endfor %}</div>
+  </div>
+  {% if forloop.counter|divisibleby:"2" or forloop.last %}</div>{% endif %}
+  {% endfor %}
+</section>{% endif %}
+</html>

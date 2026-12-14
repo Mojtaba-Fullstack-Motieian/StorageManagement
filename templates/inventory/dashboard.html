@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}داشبورد انبار{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>داشبورد انبار</h1>
+    <div class="subtitle">کارهای روزمره انباردار: ثبت ورود، ثبت خروج و بررسی موجودی.</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="quick-actions">
+    {% if user.can_post_inout %}
+    <a class="btn btn-success btn-lg" href="{% url 'inventory:document_create' 'receipt' %}">＋ ثبت ورود</a>
+    <a class="btn btn-primary btn-lg" href="{% url 'inventory:requests_ready' %}">－ ثبت خروج</a>
+    {% endif %}
+    <a class="btn btn-lg" href="{% url 'inventory:item_list' %}">مشاهده موجودی</a>
+  </div>
+  {% if user.can_post_inout %}
+    <hr class="divider">
+    <div class="quick-actions">
+      <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'opening' %}">موجودی افتتاحیه</a>
+      <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'adjustment' %}">اصلاح موجودی</a>
+      <a class="btn btn-ghost" href="{% url 'inventory:item_create' %}">کالای جدید</a>
+    </div>
+  {% endif %}
+</div>
+
+<div class="grid grid-4 stats">
+  <div class="stat">
+    <div class="stat-value">{{ item_total }}</div>
+    <div class="stat-label">کالای فعال</div>
+  </div>
+  <div class="stat">
+    <div class="stat-value">{{ serial_total }}</div>
+    <div class="stat-label">کالای رهگیری تک‌قطعه‌ای</div>
+  </div>
+  <div class="stat">
+    <div class="stat-value">{{ draft_count }}</div>
+    <div class="stat-label">سند پیش‌نویس</div>
+  </div>
+  <div class="stat">
+    <div class="stat-value">{{ low_stock_items|length }}</div>
+    <div class="stat-label">قلم کم‌موجود</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h2>اقلام کم‌موجود و زیر حداقل</h2>
+    <a class="btn btn-sm btn-ghost" href="{% url 'inventory:item_list' %}?low=1">فهرست کامل</a>
+  </div>
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>کالا</th><th>کد داخلی</th><th class="num">موجودی</th><th class="num">حداقل موجودی</th><th>وضعیت</th><th>رهگیری</th></tr>
+      </thead>
+      <tbody>
+        {% for item in low_stock_items %}
+          <tr>
+            <td><a href="{% url 'inventory:item_detail' item.pk %}">{{ item.name }}</a></td>
+            <td>{{ item.internal_code }}</td>
+            <td class="num">{{ item.stock|qty }} {{ item.get_unit_display }}</td>
+            <td class="num">{{ item.min_stock|qty }}</td>
+            <td><span class="badge badge-low">کم‌موجود</span></td>
+            <td>
+              {% if item.is_serial_tracked %}<span class="badge badge-serial">تک‌قطعه‌ای</span>
+              {% else %}<span class="badge badge-muted">تعدادی</span>{% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6" class="table-empty">هیچ کالایی زیر حداقل موجودی نیست.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="grid grid-2">
+  <div class="card">
+    <div class="card-head">
+      <h2>آخرین اسناد</h2>
+      <a class="btn btn-sm btn-ghost" href="{% url 'inventory:document_list' %}">همه اسناد</a>
+    </div>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>شماره</th><th>نوع</th><th>تاریخ</th><th>وضعیت</th></tr></thead>
+        <tbody>
+          {% for doc in recent_documents %}
+            <tr>
+              <td><a href="{% url 'inventory:document_detail' doc.pk %}">{{ doc.number }}</a></td>
+              <td class="small">{{ doc.get_doc_type_display }}</td>
+              <td class="small nowrap">{{ doc.date|jalali }}</td>
+              <td>
+                {% if doc.is_posted %}<span class="badge badge-posted">قطعی</span>
+                {% else %}<span class="badge badge-draft">پیش‌نویس</span>{% endif %}
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4" class="table-empty">سندی ثبت نشده است.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>آخرین گردش‌ها</h2>
+      <a class="btn btn-sm btn-ghost" href="{% url 'inventory:report_movements' %}">گزارش گردش</a>
+    </div>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>کالا</th><th class="num">تغییر</th><th class="num">موجودی پس از ثبت</th><th>سند</th></tr></thead>
+        <tbody>
+          {% for entry in recent_movements %}
+            <tr>
+              <td><a href="{% url 'inventory:item_detail' entry.item.pk %}">{{ entry.item.name }}</a></td>
+              <td class="num">
+                {% if entry.quantity_delta > 0 %}<span class="badge badge-in">{{ entry.quantity_delta|signed }}</span>
+                {% else %}<span class="badge badge-out">{{ entry.quantity_delta|signed }}</span>{% endif %}
+              </td>
+              <td class="num">{{ entry.balance_after|qty }}</td>
+              <td class="small"><a href="{% url 'inventory:document_detail' entry.document.pk %}">{{ entry.document.number }}</a></td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4" class="table-empty">گردشی ثبت نشده است.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

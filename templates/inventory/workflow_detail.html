@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% load static %}
+{% block content %}
+<h1>درخواست REQ-{{ req.case_id|default:req.pk }} — قلم {{ req.position }}</h1>
+{% if req.case_id %}<p><a href="{% url 'inventory:request_detail' req.case_id %}">همه اقلام این درخواست</a> · <a href="{% url 'inventory:request_print' req.case_id %}">چاپ فرم درخواست</a></p>{% endif %}
+<div class="card">
+  <p>{{ req.description }} — مقدار درخواستی: {{ req.requested_quantity }}</p>
+  <p>{{ req.explanation|linebreaksbr }}</p>
+  <p>متقاضی: {{ req.requester.display_name }} | {{ req.get_status_display }}{% if req.purchase %} | درخواست خرید{% endif %}</p>
+  {% if show_item and req.item_id %}<p>کالای مرتبط: {{ req.item }} | مقدار بررسی: {{ req.quantity }} {{ req.item.get_unit_display }}</p>{% endif %}
+  {% if user.can_post_inout and req.item_id and req.status == "ready" %}
+    {% if req.item.consumable == None or req.item.project_related == None or not req.item.approval_policy %}<p>برای تحویل، ابتدا <a href="{% url 'inventory:item_edit' req.item_id %}">مشخصات کالای مرتبط</a> را تکمیل کنید.</p>{% endif %}
+  {% endif %}
+  {% if user.can_post_inout and req.policy == "middle" %}<p>مسیر تأیید: فقط امضای مدیر میانی</p>{% elif user.can_post_inout and req.policy == "both" %}<p>مسیر تأیید: امضای مدیر میانی و سپس مدیرعامل</p>{% endif %}
+  {% if user.can_post_inout and req.document %}<a href="{% url 'inventory:document_detail' req.document.pk %}">{{ req.document.number }}</a>{% endif %}
+</div>
+{% for action, label, form in actions %}
+  <form class="card"{% if action == "review" %} data-review-form{% endif %} method="post">{% csrf_token %}
+    <h2>{{ label }}</h2>
+    <input type="hidden" name="action" value="{{ action }}">
+    {{ form.non_field_errors }}
+    {% if action == "review" %}
+      <fieldset class="approval-options"><legend>{{ form.decision.label }} <span class="error-text">*</span></legend>
+        {% for option in form.decision %}<div>{{ option }}</div>{% endfor %}
+        {% for error in form.decision.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
+      </fieldset>
+      <div class="decision-section" data-decision-section="match">
+        {% include "partials/_field.html" with field=form.item %}
+        {% include "partials/_field.html" with field=form.quantity %}
+        <fieldset class="approval-options"><legend>{{ form.policy.label }} <span class="error-text">*</span></legend>
+          {% for option in form.policy %}<div>{{ option }}</div>{% endfor %}
+          {% for error in form.policy.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
+        </fieldset>
+      </div>
+      <div class="decision-section" data-decision-section="purchase">
+        <p>درخواست خرید پس از تأیید مدیر میانی و مدیرعامل بررسی می‌شود.</p>
+      </div>
+      <div class="decision-section" data-decision-section="match purchase">
+        {% include "partials/_field.html" with field=form.middle %}
+        <span class="help-text">در صورت انتخاب نکردن، مدیر میانی ثبت‌شده برای متقاضی استفاده می‌شود.</span>
+        {% include "partials/_field.html" with field=form.reason %}
+        <span class="help-text">ثبت دلیل برای درخواست خرید الزامی است.</span>
+      </div>
+    {% else %}
+    {% for field in form %}{% if field.name == "policy" %}
+      <fieldset class="approval-options"><legend>{{ field.label }} <span class="error-text">*</span></legend>
+        {% for option in field %}<div>{{ option }}</div>{% endfor %}
+        {% for error in field.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
+      </fieldset>
+    {% else %}{% include "partials/_field.html" with field=field %}{% endif %}{% endfor %}
+    {% endif %}
+    <button type="submit" class="btn btn-primary">{{ label }}{% if req.case_id and action == "approve" or req.case_id and action == "deliver" or req.case_id and action == "review" %} و درج تصویر امضا{% endif %}</button>
+  </form>
+{% endfor %}
+<h2>تاریخچه درخواست</h2>
+<ul>{% for row in history %}
+  <li>{{ row.at|date:"Y-m-d H:i:s T" }} — {{ row.status_label }} — {% if row.signed_name %}{{ row.signed_name }}{% elif row.actor %}{{ row.actor.display_name }}{% else %}سامانه{% endif %}{% if row.kind == "reject" and show_item %} — علت: {{ row.details.reason }}{% endif %}</li>
+{% endfor %}</ul>
+{% endblock %}
+{% block extra_scripts %}<script src="{% static 'js/request_review.js' %}"></script>{% endblock %}

@@ -1,0 +1,55 @@
+{% load static %}<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}سامانه مدیریت انبار{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  {% block extra_head %}{% endblock %}
+</head>
+<body>
+  <input type="checkbox" id="nav-toggle" class="nav-toggle-checkbox" hidden>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="{% url 'inventory:dashboard' %}">
+        <span class="brand-mark">انبار</span>
+        <span class="brand-text">مدیریت انبار شرکت</span>
+      </a>
+      <label for="nav-toggle" class="nav-toggle-button" aria-label="فهرست">☰ فهرست</label>
+      {% if user.is_authenticated %}
+        <nav class="main-nav">
+          {% for url_name, label in NAV_LINKS %}
+            <a href="{% url url_name %}">{{ label }}</a>
+          {% endfor %}
+        </nav>
+        <div class="user-box">
+          <a href="{% url 'accounts:signature' %}">تصویر امضای ثبت‌شده</a>
+          <span class="user-name">{{ user.display_name }}</span>
+          <span class="role-badge role-{{ user.role }}">{{ user.role_label }}</span>
+          <form method="post" action="{% url 'accounts:logout' %}" class="inline-form">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-ghost btn-sm">خروج</button>
+          </form>
+        </div>
+      {% endif %}
+    </div>
+  </header>
+
+  <main class="container">
+    {% if messages %}
+      <div class="messages">
+        {% for message in messages %}
+          <div class="message message-{{ message.tags|default:'info' }}">{{ message }}</div>
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    <span>سامانه مدیریت انبار — نسخه اول</span>
+    <span class="muted">موجودی فقط از طریق اسناد قطعی تغییر می‌کند.</span>
+  </footer>
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

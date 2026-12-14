@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ title }}</h1></div>
+  <div class="page-actions"><a class="btn btn-ghost" href="{% url 'accounts:user_list' %}">بازگشت</a></div>
+</div>
+<div class="card" style="max-width:720px">
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {% for error in form.non_field_errors %}<div class="message message-error">{{ error }}</div>{% endfor %}
+    <div class="form-row">
+      {% include "partials/_field.html" with field=form.username %}
+      {% include "partials/_field.html" with field=form.first_name %}
+      {% include "partials/_field.html" with field=form.last_name %}
+      {% include "partials/_field.html" with field=form.phone %}
+      {% include "partials/_field.html" with field=form.email %}
+      {% include "partials/_field.html" with field=form.password %}
+    </div>
+    {% include "partials/_check.html" with field=form.is_active %}
+    <button type="submit" class="btn btn-primary">ذخیره</button>
+  </form>
+</div>
+{% endblock %}

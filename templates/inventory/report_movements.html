@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}گزارش گردش کالا{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>گزارش گردش کالا</h1>
+    <div class="subtitle">
+      همه ردیف‌ها به سند قطعی متصل‌اند. پیش‌نویس‌ها در موجودی و گردش دیده نمی‌شوند.
+      زمان گزارش: {{ generated_at|jalali }} {{ generated_at|time:"H:i" }}
+    </div>
+  </div>
+  <div class="page-actions">
+    <button type="button" class="btn btn-ghost" onclick="window.print()">چاپ</button>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" class="filters">
+    <div class="field">
+      <label for="q">جست‌وجو</label>
+      <input type="search" id="q" name="q" value="{{ selected.q }}" class="form-input" placeholder="کالا، شماره سند، شناسه یا سریال قطعه">
+    </div>
+    <div class="field">
+      <label for="item">کالا</label>
+      <select id="item" name="item" class="form-select">
+        <option value="">همه کالاها</option>
+        {% for item in items %}
+          <option value="{{ item.pk }}" {% if selected.item == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.name }} ({{ item.internal_code }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="type">نوع سند</label>
+      <select id="type" name="type" class="form-select">
+        <option value="">همه</option>
+        {% for value, label in doc_types %}
+          <option value="{{ value }}" {% if selected.type == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="from">از تاریخ (شمسی)</label>
+      <input type="text" id="from" name="from" value="{{ selected.from }}" class="form-input" placeholder="1403/01/01" dir="ltr">
+    </div>
+    <div class="field">
+      <label for="to">تا تاریخ (شمسی)</label>
+      <input type="text" id="to" name="to" value="{{ selected.to }}" class="form-input" placeholder="1403/12/29" dir="ltr">
+    </div>
+    <div><button type="submit" class="btn btn-primary">اعمال فیلتر</button></div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>تاریخ</th><th>سند</th><th>نوع</th><th>کالا</th><th class="num">تغییر</th><th class="num">موجودی پس از ثبت</th><th>قطعه / سریال</th><th>ثبت‌کننده</th></tr>
+      </thead>
+      <tbody>
+        {% for entry in page_obj %}
+          <tr>
+            <td class="small nowrap">{{ entry.document.date|jalali }}</td>
+            <td><a href="{% url 'inventory:document_detail' entry.document.pk %}">{{ entry.document.number }}</a></td>
+            <td class="small">{{ entry.document.get_doc_type_display }}</td>
+            <td>{{ entry.item.name }}</td>
+            <td class="num">
+              {% if entry.quantity_delta > 0 %}<span class="badge badge-in">{{ entry.quantity_delta|signed }}</span>
+              {% else %}<span class="badge badge-out">{{ entry.quantity_delta|signed }}</span>{% endif %}
+            </td>
+            <td class="num">{{ entry.balance_after|qty }} {{ entry.item.get_unit_display }}</td>
+            <td class="small">
+              {% if entry.unit %}{{ entry.unit.internal_id }}{% if entry.unit.serial_number %} / {{ entry.unit.serial_number }}{% endif %}{% else %}—{% endif %}
+            </td>
+            <td class="small">{{ entry.created_by.display_name|default:"—" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8" class="table-empty">گردشی با این فیلترها پیدا نشد.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "partials/_pagination.html" with page_obj=page_obj querystring=querystring %}
+</div>
+{% endblock %}

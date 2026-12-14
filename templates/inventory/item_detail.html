@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}{{ item.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ item.name }}</h1>
+    <div class="subtitle">
+      کد داخلی: {{ item.internal_code }}
+      {% if item.manufacturer_model_code %} — کد مدل سازنده: {{ item.manufacturer_model_code }}{% endif %}
+    </div>
+  </div>
+  <div class="page-actions">
+    {% if not user.is_viewer_only %}
+      <a class="btn btn-ghost" href="{% url 'inventory:item_edit' item.pk %}">ویرایش کالا</a>
+    {% endif %}
+    <a class="btn btn-ghost" href="{% url 'inventory:report_movements' %}?item={{ item.pk }}">گزارش گردش</a>
+  </div>
+</div>
+
+<div class="grid grid-2">
+  <div class="card">
+    <h2>مشخصات</h2>
+    <dl class="detail-list">
+      <div><dt>واحد شمارش</dt><dd>{{ item.get_unit_display }}</dd></div>
+      <div><dt>حالت رهگیری</dt>
+        <dd>
+          {% if item.is_serial_tracked %}<span class="badge badge-serial">رهگیری تک‌قطعه‌ای</span>
+          {% else %}<span class="badge badge-muted">تعدادی</span>{% endif %}
+        </dd>
+      </div>
+      <div><dt>حداقل موجودی</dt><dd>{{ item.min_stock|qty }}</dd></div>
+      <div><dt>وضعیت کالا</dt>
+        <dd>{% if item.is_active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge badge-muted">غیرفعال</span>{% endif %}</dd>
+      </div>
+      <div><dt>ثبت‌کننده</dt><dd>{{ item.created_by.display_name|default:"—" }}</dd></div>
+      <div><dt>توضیحات</dt><dd>{{ item.note|default:"—" }}</dd></div>
+    </dl>
+  </div>
+
+  <div class="card">
+    <h2>موجودی</h2>
+    <div class="stat">
+      <div class="stat-value">{{ item.stock|qty }} {{ item.get_unit_display }}</div>
+      <div class="stat-label">
+        {% if item.is_low_stock %}<span class="badge badge-low">کم‌موجود</span> (زیر یا برابر حداقل موجودی)
+        {% else %}<span class="badge badge-ok">بالای حداقل موجودی</span>{% endif %}
+      </div>
+    </div>
+    <p class="help-text mt-0">
+      موجودی به‌صورت مستقیم از فرم کالا قابل ویرایش نیست؛ هر تغییر فقط با سند قطعی ثبت می‌شود
+      و در جدول «سابقه گردش» قابل ردیابی است.
+    </p>
+    {% if item.is_serial_tracked %}
+      <p class="small">
+        قطعه‌های موجود:
+        <strong>{{ units|length }}</strong>
+        (شامل قطعه‌های خارج‌شده هم در فهرست پایین دیده می‌شوند)
+      </p>
+    {% endif %}
+  </div>
+</div>
+
+{% if item.is_serial_tracked %}
+<div class="card">
+  <h2>قطعه‌ها و وضعیت آن‌ها</h2>
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>شناسه داخلی قطعه</th><th>شماره سریال کارخانه</th><th>وضعیت</th><th>سند ورود</th><th>سند خروج</th></tr>
+      </thead>
+      <tbody>
+        {% for unit in units %}
+          <tr>
+            <td>{{ unit.internal_id }}</td>
+            <td>{{ unit.serial_number|default:"—" }}</td>
+            <td>
+              {% if unit.status == "in_stock" %}<span class="badge badge-posted">موجود</span>
+              {% else %}<span class="badge badge-muted">خارج‌شده</span>{% endif %}
+            </td>
+            <td class="small">
+              {% if unit.received_document %}<a href="{% url 'inventory:document_detail' unit.received_document.pk %}">{{ unit.received_document.number }}</a>{% else %}—{% endif %}
+            </td>
+            <td class="small">
+              {% if unit.issued_document %}<a href="{% url 'inventory:document_detail' unit.issued_document.pk %}">{{ unit.issued_document.number }}</a>{% else %}—{% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="5" class="table-empty">هنوز قطعه‌ای برای این کالا ثبت نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>سابقه گردش</h2>
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>سند</th><th>نوع</th><th>تاریخ سند</th><th class="num">تغییر</th><th class="num">موجودی پس از ثبت</th><th>قطعه</th><th>ثبت‌کننده</th></tr>
+      </thead>
+      <tbody>
+        {% for entry in page_obj %}
+          <tr>
+            <td><a href="{% url 'inventory:document_detail' entry.document.pk %}">{{ entry.document.number }}</a></td>
+            <td class="small">{{ entry.document.get_doc_type_display }}</td>
+            <td class="small nowrap">{{ entry.document.date|jalali }}</td>
+            <td class="num">
+              {% if entry.quantity_delta > 0 %}<span class="badge badge-in">{{ entry.quantity_delta|signed }}</span>
+              {% else %}<span class="badge badge-out">{{ entry.quantity_delta|signed }}</span>{% endif %}
+            </td>
+            <td class="num">{{ entry.balance_after|qty }}</td>
+            <td class="small">{{ entry.unit.internal_id|default:"—" }}</td>
+            <td class="small">{{ entry.created_by.display_name|default:"—" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7" class="table-empty">برای این کالا گردشی ثبت نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "partials/_pagination.html" with page_obj=page_obj querystring=querystring %}
+</div>
+{% endblock %}

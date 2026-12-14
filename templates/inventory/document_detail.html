@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}سند {{ document.number }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>سند {{ document.number }}</h1>
+    <div class="subtitle">
+      {{ document.get_doc_type_display }} —
+      {% if document.is_posted %}<span class="badge badge-posted">قطعی</span>{% else %}<span class="badge badge-draft">پیش‌نویس</span>{% endif %}
+    </div>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-ghost" href="{% url 'inventory:document_list' %}">فهرست اسناد</a>
+    {% if document.is_draft and not user.is_viewer_only %}
+      <a class="btn btn-ghost" href="{% url 'inventory:document_edit' document.pk %}">ویرایش پیش‌نویس</a>
+      <a class="btn btn-primary" href="{% url 'inventory:document_confirm' document.pk %}">بررسی و ثبت قطعی</a>
+    {% endif %}
+    {% if document.is_draft and user.can_post_inout %}
+      <form method="post" action="{% url 'inventory:document_delete' document.pk %}" class="inline-form"
+            onsubmit="return confirm('این پیش‌نویس حذف شود؟');">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger">حذف پیش‌نویس</button>
+      </form>
+    {% endif %}
+    {% if document.is_posted and user.can_post_inout %}
+      <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'adjustment' %}?related={{ document.pk }}">ثبت سند اصلاح برای این سند</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if document.is_draft %}
+  <div class="message message-warning">
+    این سند پیش‌نویس است و هیچ اثری روی موجودی ندارد. تا ثبت قطعی نشود، موجودی انبار تغییر نمی‌کند.
+  </div>
+{% else %}
+  <div class="message message-info">
+    این سند قطعی است و قابل ویرایش یا حذف نیست. برای اصلاح، سند «اصلاح موجودی» با ذکر علت ثبت کنید.
+  </div>
+{% endif %}
+
+<div class="grid grid-2">
+  <div class="card">
+    <h2>اطلاعات سند</h2>
+    <dl class="detail-list">
+      <div><dt>نوع سند</dt><dd>{{ document.get_doc_type_display }}</dd></div>
+      <div><dt>شماره داخلی</dt><dd>{{ document.number }}</dd></div>
+      {% if document.goods_request_id %}
+      <div><dt>درخواست مرتبط</dt><dd>REQ-{{ document.goods_request.case_id|default:document.goods_request_id }} / {{ document.goods_request.position }}
+        {% if user.can_post_inout %}<a href="{% url 'inventory:request_line' document.goods_request_id %}">مشاهده قلم درخواست</a>{% endif %}
+      </dd></div>
+      {% endif %}
+      <div><dt>تاریخ سند</dt><dd>{{ document.date|jalali }}</dd></div>
+      <div><dt>شماره برگه کاغذی</dt><dd>{{ document.paper_number|default:"—" }}</dd></div>
+      {% if document.recipient_name %}<div><dt>تحویل‌گیرنده</dt><dd>{{ document.recipient_name }}</dd></div>{% endif %}
+      {% if document.issue_reason %}<div><dt>علت خروج</dt><dd>{{ document.issue_reason }}</dd></div>{% endif %}
+      {% if document.adjustment_reason %}<div><dt>علت اصلاح</dt><dd>{{ document.adjustment_reason }}</dd></div>{% endif %}
+      {% if document.related_document %}
+        <div><dt>سند مرتبط</dt>
+          <dd><a href="{% url 'inventory:document_detail' document.related_document.pk %}">{{ document.related_document.number }}</a></dd>
+        </div>
+      {% endif %}
+      <div><dt>ثبت‌کننده</dt><dd>{{ document.created_by.display_name|default:"—" }}</dd></div>
+      <div><dt>زمان ایجاد</dt><dd class="small">{{ document.created_at|jalali }} {{ document.created_at|time:"H:i" }}</dd></div>
+      {% if document.is_posted %}
+        <div><dt>ثبت قطعی‌کننده</dt><dd>{{ document.posted_by.display_name|default:"—" }}</dd></div>
+        <div><dt>زمان ثبت قطعی</dt><dd class="small">{{ document.posted_at|jalali }} {{ document.posted_at|time:"H:i" }}</dd></div>
+      {% endif %}
+    </dl>
+    {% if document.note %}<p class="small"><strong>توضیحات:</strong> {{ document.note }}</p>{% endif %}
+  </div>
+
+  <div class="card">
+    <h2>خلاصه اقلام</h2>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>کالا</th><th class="num">تعداد</th><th>واحد</th><th>اثر بر موجودی</th></tr></thead>
+        <tbody>
+          {% for line in lines %}
+            <tr>
+              <td>{{ line.item.name }}</td>
+              <td class="num">{{ line.effective_quantity|qty }}</td>
+              <td class="small">{{ line.item.get_unit_display }}</td>
+              <td>{% if line.signed_quantity > 0 %}<span class="badge badge-in">افزایش</span>{% else %}<span class="badge badge-out">کاهش</span>{% endif %}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4" class="table-empty">این سند قلمی ندارد.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>جزئیات اقلام</h2>
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>ردیف</th><th>کالا</th><th>کد داخلی</th><th class="num">مقدار</th><th>قطعه‌ها / سریال‌ها</th><th>توضیح</th></tr>
+      </thead>
+      <tbody>
+        {% for line in lines %}
+          <tr>
+            <td>{{ forloop.counter }}</td>
+            <td><a href="{% url 'inventory:item_detail' line.item.pk %}">{{ line.item.name }}</a></td>
+            <td class="small">{{ line.item.internal_code }}</td>
+            <td class="num">{{ line.effective_quantity|qty }} {{ line.item.get_unit_display }}</td>
+            <td class="small">
+              {% if line.item.is_serial_tracked %}
+                <ul class="mb-0" style="margin:0;padding-inline-start:18px">
+                  {% for entry in line.unit_entries.all %}
+                    <li>
+                      {% if entry.unit %}{{ entry.unit.internal_id }}{% else %}<span class="muted">پس از ثبت قطعی ساخته می‌شود</span>{% endif %}
+                      {% if entry.serial_number %} — سریال: {{ entry.serial_number }}{% endif %}
+                    </li>
+                  {% endfor %}
+                </ul>
+              {% else %}
+                <span class="muted">—</span>
+              {% endif %}
+            </td>
+            <td class="small">{{ line.note|default:"—" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

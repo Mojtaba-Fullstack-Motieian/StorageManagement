@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}ورود به سامانه انبار{% endblock %}
+{% block content %}
+<div class="login-wrap">
+  <div class="card">
+    <h1 class="mt-0">ورود به سامانه انبار</h1>
+    <p class="muted small">نام کاربری و گذرواژه خود را وارد کنید.</p>
+    {% if form.non_field_errors %}
+      <div class="message message-error">
+        {% for error in form.non_field_errors %}{{ error }}<br>{% endfor %}
+      </div>
+    {% endif %}
+    <form method="post" novalidate>
+      {% csrf_token %}
+      <div class="field {% if form.username.errors %}has-error{% endif %}">
+        <label for="{{ form.username.id_for_label }}">نام کاربری</label>
+        <input type="text" name="username" id="{{ form.username.id_for_label }}" class="form-input" autocomplete="username" required autofocus>
+        {% for error in form.username.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
+      </div>
+      <div class="field {% if form.password.errors %}has-error{% endif %}">
+        <label for="{{ form.password.id_for_label }}">گذرواژه</label>
+        <input type="password" name="password" id="{{ form.password.id_for_label }}" class="form-input" autocomplete="current-password" required>
+        {% for error in form.password.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
+      </div>
+      <input type="hidden" name="next" value="{{ next }}">
+      <button type="submit" class="btn btn-primary btn-block btn-lg">ورود</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

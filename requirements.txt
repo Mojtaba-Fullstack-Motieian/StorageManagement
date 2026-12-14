@@ -1,0 +1,5 @@
+Django==5.2.7
+psycopg[binary]==3.2.10
+jdatetime==6.1.1
+# داده مناطق زمانی برای ویندوز (Asia/Tehran) و PostgreSQL همراه پروژه
+tzdata==2026.6

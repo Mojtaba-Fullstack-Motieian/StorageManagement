@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>تصویر امضای ثبت‌شده</h1>
+<p>{% if registered %}تصویر امضا ثبت شده است. می‌توانید آن را جایگزین کنید.{% else %}هنوز تصویری ثبت نشده است.{% endif %}</p>
+<p>فایل PNG تا ۵۱۲ کیلوبایت، ترجیحاً با پس‌زمینهٔ شفاف.</p>
+<form class="card" method="post" enctype="multipart/form-data">{% csrf_token %}
+  {{ form.as_p }}<button type="submit" class="btn btn-primary">ذخیره تصویر امضا</button>
+</form>
+{% endblock %}

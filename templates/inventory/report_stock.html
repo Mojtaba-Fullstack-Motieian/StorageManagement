@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}گزارش موجودی{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>گزارش موجودی فعلی</h1>
+    <div class="subtitle">زمان گزارش: {{ generated_at|jalali }} {{ generated_at|time:"H:i" }}</div>
+  </div>
+  <div class="page-actions">
+    <button type="button" class="btn btn-ghost" onclick="window.print()">چاپ</button>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" class="filters">
+    <div class="field">
+      <label for="q">جست‌وجو</label>
+      <input type="search" id="q" name="q" value="{{ query }}" class="form-input" placeholder="نام، کد داخلی یا کد مدل">
+    </div>
+    <div class="checkline">
+      <input type="checkbox" id="low" name="low" value="1" class="form-check" {% if low_only %}checked{% endif %}>
+      <label for="low">فقط زیر حداقل موجودی</label>
+    </div>
+    <div class="checkline">
+      <input type="checkbox" id="inactive" name="inactive" value="1" class="form-check" {% if show_inactive %}checked{% endif %}>
+      <label for="inactive">نمایش کالاهای غیرفعال</label>
+    </div>
+    <div><button type="submit" class="btn btn-primary">اعمال فیلتر</button></div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>#</th><th>کالا</th><th>کد داخلی</th><th>کد مدل</th><th class="num">موجودی</th><th>واحد</th><th class="num">حداقل</th><th>وضعیت</th><th>رهگیری</th></tr>
+      </thead>
+      <tbody>
+        {% for item in rows %}
+          <tr>
+            <td>{{ forloop.counter }}</td>
+            <td><a href="{% url 'inventory:item_detail' item.pk %}">{{ item.name }}</a></td>
+            <td>{{ item.internal_code }}</td>
+            <td class="small muted">{{ item.manufacturer_model_code|default:"—" }}</td>
+            <td class="num">{{ item.stock|qty }}</td>
+            <td class="small">{{ item.get_unit_display }}</td>
+            <td class="num">{{ item.min_stock|qty }}</td>
+            <td>{% if item.is_low_stock %}<span class="badge badge-low">کم‌موجود</span>{% else %}<span class="badge badge-ok">موجود</span>{% endif %}</td>
+            <td>{% if item.is_serial_tracked %}<span class="badge badge-serial">تک‌قطعه‌ای</span>{% else %}<span class="badge badge-muted">تعدادی</span>{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="9" class="table-empty">کالایی با این فیلترها پیدا نشد.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

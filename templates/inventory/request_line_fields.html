@@ -1,0 +1,9 @@
+<fieldset class="card">
+  <legend>قلم کالا</legend>
+  {{ line.non_field_errors }}
+  {% for field in line %}
+    {% if field.name == "DELETE" %}<span hidden>{{ field }}</span>
+    {% else %}{% include "partials/_field.html" with field=field %}{% endif %}
+  {% endfor %}
+  <button type="button" class="btn remove-line">حذف قلم</button>
+</fieldset>

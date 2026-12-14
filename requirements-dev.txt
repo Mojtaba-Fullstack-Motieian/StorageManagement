@@ -1,0 +1,3 @@
+-r requirements.txt
+# فقط برای اجرای PostgreSQL محلی بدون نصب سرور (توسعه و تست)
+pgserver==0.1.4
