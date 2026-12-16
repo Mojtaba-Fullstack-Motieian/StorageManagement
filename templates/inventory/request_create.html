@@ -1,27 +1,56 @@
 {% extends "base.html" %}
+{% load static %}
+{% block title %}درخواست کالا از انبار{% endblock %}
+{% block container_class %}request-create{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.css' %}">{% endblock %}
 {% block content %}
-<h1>درخواست کالا از انبار</h1>
-<form class="card" method="post">
+<div class="page-head"><div><h1>درخواست کالا از انبار</h1><div class="subtitle">اطلاعات کالا و بازه زمانی مورد نیاز را وارد کنید.</div></div></div>
+<form class="card request-create-form" method="post">
   {% csrf_token %}{{ lines.management_form }}{{ lines.non_form_errors }}
   <div id="request-lines">{% for line in lines %}{% include "inventory/request_line_fields.html" %}{% endfor %}</div>
   <template id="request-line-template">{% include "inventory/request_line_fields.html" with line=lines.empty_form %}</template>
-  <button type="button" class="btn" id="add-line">افزودن قلم</button>
-  {{ form.as_p }}
+  <button type="button" class="btn btn-ghost" id="add-line">＋ افزودن قلم</button>
+  <div class="request-case-fields">
+    {{ form.non_field_errors }}
+    <div class="request-fields-grid">
+      {% for field in form %}
+        <div{% if field.name == 'explanation' %} class="request-field-full"{% endif %}>{% include "partials/_field.html" with field=field %}</div>
+      {% endfor %}
+    </div>
+  </div>
   {{ task_projects|json_script:"task-projects" }}
   <button type="submit" class="btn btn-primary">ارسال درخواست و درج تصویر امضا</button>
 </form>
 {% endblock %}
 {% block extra_scripts %}
+<script src="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.js' %}"></script>
 <script>
+jalaliDatepicker.startWatch({ selector: ".request-create .jalali-date", autoShow: false, autoReadOnlyInput: false });
 const lines = document.querySelector("#request-lines");
 const total = document.querySelector("#id_lines-TOTAL_FORMS");
 function prepare(fieldset) {
+  fieldset.querySelectorAll(".jalali-date").forEach(input => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "request-date-control";
+    input.before(wrapper);
+    wrapper.append(input);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "request-date-button";
+    button.setAttribute("aria-label", `انتخاب ${fieldset.querySelector(`label[for="${input.id}"]`).textContent.trim()}`);
+    button.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M7 14h.01M12 14h.01M17 14h.01M7 18h.01M12 18h.01"/></svg>';
+    button.addEventListener("click", event => {
+      event.stopPropagation();
+      jalaliDatepicker.show(input);
+    });
+    wrapper.append(button);
+  });
   const removed = fieldset.querySelector('[name$="-DELETE"]');
   fieldset.hidden = removed.checked;
   fieldset.querySelector(".remove-line").onclick = () => {
     removed.checked = true;
     fieldset.hidden = true;
-    fieldset.querySelectorAll("input:not([name$='-DELETE']),textarea").forEach(field => field.disabled = true);
+    fieldset.querySelectorAll("input:not([name$='-DELETE']),textarea,select").forEach(field => field.disabled = true);
   };
 }
 lines.querySelectorAll("fieldset").forEach(prepare);

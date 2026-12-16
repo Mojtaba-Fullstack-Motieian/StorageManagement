@@ -18,23 +18,48 @@ from django.forms import formset_factory
 from base64 import b64encode
 
 from accounts.models import Role, User
-from .models import ApprovalPolicy, AuditEvent, DocumentStatus, GoodsRequest, Item, ItemUnit, ItemUnitStatus, Notification, Project, RequestCase, RequestStatus as State, Task
+from .forms import JalaliDateField
+from .models import ApprovalPolicy, AuditEvent, Category, DocumentStatus, GoodsRequest, Item, ItemUnit, ItemUnitStatus, Notification, Project, RequestCase, RequestStatus as State, Task, Unit, unit_allows_decimal
 from .services import PostingError
 from .workflow import active_users, audit, event, process
 
 
 OPERATIONAL = (Role.EMPLOYEE, Role.MIDDLE, Role.CEO, Role.STOREKEEPER)
-OPEN = (State.NEW, State.ROUTE, State.MIDDLE, State.CEO, State.READY)
+SPEC_HISTORY_KINDS = ("matched", "spec_sent", "spec_confirmed", "spec_rejected",
+                      "split_proposed", "split_confirmed", "split_rejected")
 
 
 class RequestForm(forms.ModelForm):
     requested_quantity = forms.DecimalField(label="مقدار درخواستی", min_value=Decimal(".001"), max_digits=14, decimal_places=3)
-    requested_unit = forms.CharField(label="واحد شمارش", max_length=50)
-    needed_on = forms.DateField(label="تاریخ نیاز", widget=forms.DateInput(attrs={"type": "date"}))
+    requested_unit = forms.ChoiceField(label="واحد شمارش")
+    needed_from = JalaliDateField(label="نیاز از تاریخ")
+    needed_to = JalaliDateField(label="نیاز تا تاریخ")
 
     class Meta:
         model = GoodsRequest
-        fields = ("description", "requested_quantity", "requested_unit", "needed_on", "explanation")
+        fields = ("description", "requested_quantity", "purpose", "requested_unit", "needed_from", "needed_to", "explanation")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["purpose"].required = True
+        self.fields["requested_unit"].choices = [("", "— انتخاب واحد —")] + [
+            (unit.name, unit.name) for unit in Unit.objects.filter(is_active=True)
+        ]
+
+    def clean(self):
+        data = super().clean()
+        start, end = data.get("needed_from"), data.get("needed_to")
+        if start and end and end <= start:
+            self.add_error("needed_to", "تاریخ پایان بازه باید بعد از تاریخ شروع باشد.")
+        quantity, unit_name = data.get("requested_quantity"), data.get("requested_unit")
+        if (
+            quantity is not None
+            and unit_name
+            and not unit_allows_decimal(name=unit_name)
+            and quantity != quantity.to_integral_value()
+        ):
+            self.add_error("requested_quantity", f"برای واحد «{unit_name}» مقدار باید عدد صحیح باشد.")
+        return data
 
 
 class CaseForm(forms.ModelForm):
@@ -66,17 +91,11 @@ class CaseForm(forms.ModelForm):
 class ReviewForm(forms.Form):
     decision = forms.ChoiceField(
         label="اقدام برای این قلم",
-        choices=(("match", "ارجاع برای بازبینی مدیر"), ("purchase", "درخواست خرید")),
+        choices=(("match", "بررسی و ارسال برای متقاضی"), ("purchase", "درخواست خرید")),
         widget=forms.RadioSelect,
     )
     item = forms.ModelChoiceField(label="کالای مرتبط", queryset=Item.objects.none(), required=False)
     quantity = forms.DecimalField(label="مقدار", min_value=Decimal(".001"), max_digits=14, decimal_places=3, required=False)
-    policy = forms.ChoiceField(
-        label="امضاهای لازم برای بازبینی مدیر",
-        choices=((ApprovalPolicy.MIDDLE, "فقط امضای مدیر میانی"),
-                 (ApprovalPolicy.BOTH, "امضای مدیر میانی و سپس مدیرعامل")),
-        widget=forms.RadioSelect, required=False,
-    )
     middle = forms.ModelChoiceField(label="مدیر میانی", queryset=User.objects.none(), required=False)
     reason = forms.CharField(label="دلیل", max_length=500, required=False)
 
@@ -95,12 +114,9 @@ class ReviewForm(forms.Form):
         if data.get("decision") == "match":
             if not data.get("item"):
                 self.add_error("item", "کالای مرتبط را انتخاب کنید.")
-            if not data.get("policy"):
-                self.add_error("policy", "امضاهای لازم را انتخاب کنید.")
         elif data.get("decision") == "purchase":
             if not data.get("reason", "").strip():
                 self.add_error("reason", "دلیل درخواست خرید را وارد کنید.")
-            data["policy"] = ApprovalPolicy.BOTH
             data["item"] = None
             data["quantity"] = None
         return data
@@ -114,7 +130,7 @@ def create(request):
         raise PermissionDenied
     data = request.POST if request.method == "POST" else None
     form = CaseForm(data)
-    forms = formset_factory(RequestForm, can_delete=True, min_num=1, max_num=100, validate_min=True, validate_max=True)(data, prefix="lines")
+    forms = formset_factory(RequestForm, can_delete=True, extra=0, min_num=1, max_num=100, validate_min=True, validate_max=True)(data, prefix="lines")
     if form.is_valid() and forms.is_valid():
         actor = User.objects.select_for_update().get(pk=request.user.pk, is_active=True)
         if not actor.signature_png:
@@ -140,14 +156,18 @@ def create(request):
 
 def approvals(user):
     if user.role == Role.MIDDLE:
-        return Q(middle=user, status=State.MIDDLE)
+        return Q(middle=user, status__in=(State.PURCHASE_MIDDLE, State.MIDDLE))
     if user.role == Role.CEO:
         return Q(ceo=user, status=State.CEO, middle__is_active=True)
     raise PermissionDenied
 
 
 def route_issues():
-    return Q(status=State.ROUTE) | Q(status__in=(State.MIDDLE, State.CEO), middle__is_active=False) | Q(status=State.CEO, ceo__is_active=False)
+    return (
+        Q(status=State.ROUTE)
+        | Q(status__in=(State.MIDDLE, State.PURCHASE_MIDDLE, State.CEO), middle__is_active=False)
+        | Q(status=State.CEO, ceo__is_active=False)
+    )
 
 
 @login_required
@@ -158,7 +178,8 @@ def queue(request, mode):
     elif mode == "approvals":
         query, title = approvals(user), "تأییدهای منتظر من"
     elif mode in ("new", "ready") and user.can_post_inout:
-        query, title = ((Q(status__in=(State.NEW, State.PURCHASED)) | route_issues(), "درخواست‌های جدید، تعیین مسیر و خریدهای تأییدشده")
+        query, title = ((Q(status__in=(State.NEW, State.SPEC_DRAFT, State.SPEC_REJECTED, State.SPEC_CONFIRMED,
+                                       State.SPLIT_REJECTED, State.SPLIT_CONFIRMED)) | route_issues(), "درخواست‌های جدید، تبادل مشخصات و تعیین مسیر")
                         if mode == "new" else (Q(status=State.READY), "آماده تحویل"))
     else:
         raise PermissionDenied
@@ -177,9 +198,33 @@ def queue(request, mode):
 def fields_for(req, user):
     actions = {}
     required_reason = lambda: forms.CharField(label="دلیل", max_length=500)
-    if user.can_post_inout and req.status in OPEN:
-        actions["review"] = ("تعیین مسیر بررسی یا خرید", {})
-        if req.status == State.READY:
+    status = req.status
+    if user.can_post_inout:
+        if status in (State.NEW, State.ROUTE) or (
+            status == State.SPEC_REJECTED and not req.purchase
+        ) or status == State.SPLIT_REJECTED:
+            actions["review"] = ("تعیین مسیر بررسی یا خرید", {})
+        if status == State.SPEC_DRAFT or (status == State.SPEC_REJECTED and req.purchase):
+            actions["send_spec"] = (
+                "ارسال مشخصات به متقاضی",
+                {"spec_text": forms.CharField(
+                    label="مشخصات کالا برای متقاضی",
+                    widget=forms.Textarea(attrs={"rows": 4}),
+                    help_text="مشخصات دقیق کالای مورد نظر را بدون محدودیت طول بنویسید.",
+                )},
+            )
+        if status in (State.SPEC_CONFIRMED, State.SPLIT_CONFIRMED):
+            actions["send_approvals"] = (
+                "ارسال برای دریافت مجوز",
+                {
+                    "middle": forms.ModelChoiceField(
+                        label="مدیر میانی", required=False,
+                        queryset=active_users(Role.MIDDLE).exclude(pk=req.requester_id),
+                        initial=req.middle_id or req.requester.supervisor_id,
+                    ),
+                },
+            )
+        if status == State.READY:
             units = {"units": forms.ModelMultipleChoiceField(
                 label="انتخاب قطعات و شماره سریال برای تحویل",
                 queryset=ItemUnit.objects.filter(item=req.item, status=ItemUnitStatus.IN_STOCK),
@@ -188,10 +233,57 @@ def fields_for(req, user):
             )} if req.item.is_serial_tracked else {}
             actions["deliver"] = ("ثبت قطعی تحویل", units)
             actions["refresh"] = ("بازبینی سیاست کالا", {})
+        middle_ok = bool(req.middle_id and req.middle and req.middle.is_active)
+        ceo_ok = bool(req.ceo_id and req.ceo and req.ceo.is_active)
+        needs_refer = (
+            status == State.ROUTE
+            or (status in (State.MIDDLE, State.PURCHASE_MIDDLE) and not middle_ok)
+            or (status == State.CEO and (not middle_ok or not ceo_ok))
+        )
+        if needs_refer and (req.item_id or req.purchase):
+            refer_fields = {
+                "middle": forms.ModelChoiceField(
+                    label="مدیر میانی جایگزین", required=True,
+                    queryset=active_users(Role.MIDDLE).exclude(pk=req.requester_id),
+                    initial=req.middle_id or req.requester.supervisor_id,
+                ),
+                "reason": required_reason(),
+            }
+            if not req.purchase:
+                refer_fields["policy"] = forms.ChoiceField(
+                    label="مسیر تأیید",
+                    choices=[(ApprovalPolicy.MIDDLE, "فقط مدیر میانی"),
+                             (ApprovalPolicy.BOTH, "مدیر میانی و سپس مدیرعامل")],
+                    initial=req.policy or ApprovalPolicy.MIDDLE,
+                )
+            actions["refer"] = ("ارجاع مجدد به تأییدکننده", refer_fields)
+    if status == State.SPEC_REVIEW and user.pk == req.requester_id:
+        actions["confirm_spec"] = ("تأیید مشخصات ارسال‌شده توسط انبار", {})
+        actions["reject_spec"] = (
+            "مشخصات مورد نظر من متفاوت است",
+            {"requester_note": forms.CharField(
+                label="مشخصات مورد نظر شما",
+                widget=forms.Textarea(attrs={"rows": 4}),
+                help_text="مشخصات دلخواه خود را بنویسید تا برای انباردار ارسال شود.",
+            )},
+        )
+    if status == State.SPLIT_REVIEW and user.pk == req.requester_id:
+        actions["confirm_split"] = ("تأیید پیشنهاد تأمین موجودی و خرید مابقی", {})
+        actions["reject_split"] = (
+            "این پیشنهاد را نمی‌پذیرم و کالای دیگری می‌خواهم",
+            {"requester_note": forms.CharField(
+                label="توضیح یا مشخصات کالای مورد نظر شما",
+                widget=forms.Textarea(attrs={"rows": 4}),
+                help_text="توضیح دهید چه کالا یا مدل دیگری مد نظر دارید تا برای انباردار ارسال شود.",
+            )},
+        )
     if ((user.role == Role.MIDDLE and req.status == State.MIDDLE and req.middle_id == user.pk) or
             (user.role == Role.CEO and req.status == State.CEO and req.ceo_id == user.pk and req.middle_id and req.middle.is_active)):
         actions["approve"] = ("تأیید", {"revision": forms.IntegerField(widget=forms.HiddenInput, initial=req.revision)})
         actions["reject"] = ("رد", {"revision": forms.IntegerField(widget=forms.HiddenInput, initial=req.revision), "reason": required_reason()})
+    if user.role == Role.MIDDLE and req.status == State.PURCHASE_MIDDLE and req.middle_id == user.pk:
+        actions["approve"] = ("تأیید درخواست خرید", {"revision": forms.IntegerField(widget=forms.HiddenInput, initial=req.revision)})
+        actions["reject"] = ("رد درخواست خرید", {"revision": forms.IntegerField(widget=forms.HiddenInput, initial=req.revision), "reason": required_reason()})
     return actions
 
 
@@ -265,9 +357,18 @@ def detail(request, pk):
                     return redirect("inventory:request_detail", pk=req.case_id)
                 return redirect("inventory:request_detail", pk=pk) if user.can_post_inout else redirect("inventory:requests_approvals")
         actions.append((key, label, form))
+    review_data = {}
+    if any(key == "review" for key, _, _ in actions):
+        items = list(Item.objects.filter(is_active=True).values_list("pk", "item_class", "category_id"))
+        review_data = {
+            "item_classes": {pk: kind for pk, kind, _ in items},
+            "item_categories": {pk: category for pk, _, category in items},
+            "review_categories": list(Category.objects.filter(is_active=True).values("id", "parent_id", "name")),
+        }
     return render(request, "inventory/workflow_detail.html", {
         "req": req, "actions": actions, "history": req.auditevent_set.filter(visible=True).order_by("-at"),
         "show_item": user.can_post_inout or req.requester_id != user.pk,
+        **review_data,
     })
 
 
@@ -284,7 +385,19 @@ def context_for_case(case, user):
             row.serials = [unit.serial_number or unit.internal_id for unit in doc.units_issued.order_by("internal_id")]
     unfinished = any(row.status not in closed for row in rows)
     status = "در حال بررسی" if unfinished else "تحویل شد" if all(row.status == State.DELIVERED for row in rows) else "تعیین تکلیف شد"
-    return {"case": case, "rows": rows, "internal": internal, "status": status, "unfinished": unfinished}
+    spec_history = (
+        AuditEvent.objects.filter(goods_request__in=rows, kind__in=SPEC_HISTORY_KINDS)
+        .select_related("actor")
+        .order_by("pk")
+    )
+    return {
+        "case": case,
+        "rows": rows,
+        "internal": internal,
+        "status": status,
+        "unfinished": unfinished,
+        "spec_history": spec_history,
+    }
 
 
 def signature_slots(rows, internal=False):
@@ -292,7 +405,13 @@ def signature_slots(rows, internal=False):
     by_line = {row.pk: row for row in rows}
     slots = {name: {} for name in ("متقاضی", "سرپرست اجرایی", "مدیر عامل", "انباردار")}
     labels = {"requested": "ارسال درخواست", "approve": "تأیید", "delivered": "تحویل قطعی",
-              "matched": "بررسی انبار", "converted_to_purchase": "بررسی انبار و ارجاع به خرید"}
+              "matched": "بررسی انبار", "converted_to_purchase": "بررسی انبار و ارجاع به خرید",
+              "sent_for_approval": "ارسال برای مجوز",
+              "spec_sent": "ارسال مشخصات", "spec_confirmed": "تأیید مشخصات",
+              "spec_rejected": "رد مشخصات",
+              "split_proposed": "پیشنهاد تأمین جزئی", "split_confirmed": "تأیید پیشنهاد تأمین جزئی",
+              "split_rejected": "رد پیشنهاد تأمین جزئی",
+              "split_purchase_created": "ایجاد قلم خرید مابقی"}
     for snapshot in snapshots:
         row = by_line[snapshot.goods_request_id]
         stage = snapshot.details.get("stage")
@@ -300,9 +419,9 @@ def signature_slots(rows, internal=False):
                 (row.status != State.DELIVERED and not row.purchase and row.item and
                  row.policy_version != row.item.policy_version)):
             continue
-        slot = ("متقاضی" if snapshot.kind == "requested" else
+        slot = ("متقاضی" if snapshot.kind in ("requested", "spec_confirmed", "spec_rejected") else
                 ("مدیر عامل" if stage == State.CEO else "سرپرست اجرایی") if snapshot.kind == "approve" else "انباردار")
-        slots[slot].setdefault(snapshot.actor_id, {})[row.position, labels[snapshot.kind]] = snapshot
+        slots[slot].setdefault(snapshot.actor_id, {})[row.position, labels.get(snapshot.kind, snapshot.kind)] = snapshot
     result = []
     for title, actors in slots.items():
         for decisions in actors.values():

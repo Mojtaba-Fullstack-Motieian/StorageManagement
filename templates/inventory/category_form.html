@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% load static %}
+{% block content %}
+<h1>{{ title }}</h1>
+<p class="subtitle">دسته‌بندی‌ها را انباردار تعریف می‌کند و هر کالا در یکی از این دسته‌ها قرار می‌گیرد.</p>
+<form method="post" class="card editor-form">{% csrf_token %}
+  {{ form.non_field_errors }}
+  <div class="editor-fields">{% for field in form %}{% if field.name == "parent" %}{% include "partials/_category_picker.html" with picker_id="parent-category" %}{% else %}{% include "partials/_field.html" %}{% endif %}{% endfor %}</div>
+  <button class="btn btn-primary" type="submit">ذخیره</button>
+</form>
+{% if categories %}
+  <div class="card">
+    <h2>دسته‌های ثبت‌شده</h2>
+    <ul>
+      {% for category in categories %}
+        <li>
+          {% if category.parent %}{{ category.parent.name }} / {% endif %}
+          <a href="{% url 'inventory:category_edit' category.pk %}">{{ category.name }}</a>
+          — {{ category.is_active|yesno:"فعال,غیرفعال" }}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endif %}
+{{ category_tree|json_script:"category-tree" }}
+{% endblock %}
+{% block extra_scripts %}<script src="{% static 'js/category_picker.js' %}?v=3"></script>{% endblock %}

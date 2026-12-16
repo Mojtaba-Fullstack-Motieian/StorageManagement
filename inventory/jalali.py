@@ -19,6 +19,13 @@ def format_jalali(value, fmt: str = "%Y/%m/%d") -> str:
     if value in (None, ""):
         return ""
     if isinstance(value, _dt.datetime):
+        try:
+            from django.utils import timezone
+
+            if timezone.is_aware(value):
+                value = timezone.localtime(value)
+        except Exception:
+            pass
         return to_jalali(value.date()).strftime(fmt) + " " + value.strftime("%H:%M")
     return to_jalali(value).strftime(fmt)
 

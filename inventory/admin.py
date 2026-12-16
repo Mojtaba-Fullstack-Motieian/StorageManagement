@@ -1,6 +1,7 @@
 from django.contrib import admin
 
 from .models import (
+    Category,
     Document,
     DocumentLine,
     DocumentLineUnit,
@@ -11,6 +12,7 @@ from .models import (
     Project,
     StockLedgerEntry,
     Task,
+    Unit,
 )
 
 
@@ -26,9 +28,23 @@ class DocumentLineInline(admin.TabularInline):
 
 @admin.register(Item)
 class ItemAdmin(admin.ModelAdmin):
-    list_display = ("name", "internal_code", "manufacturer_model_code", "unit", "tracking_mode", "is_active")
-    list_filter = ("tracking_mode", "is_active", "unit")
-    search_fields = ("name", "internal_code", "manufacturer_model_code")
+    list_display = ("name", "internal_code", "serial_number", "category", "item_class", "unit", "tracking_mode", "is_active")
+    list_filter = ("tracking_mode", "is_active", "unit", "item_class", "category")
+    search_fields = ("name", "internal_code", "serial_number", "manufacturer_model_code")
+
+
+@admin.register(Category)
+class CategoryAdmin(admin.ModelAdmin):
+    list_display = ("name", "is_active", "created_by", "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("name",)
+
+
+@admin.register(Unit)
+class UnitAdmin(admin.ModelAdmin):
+    list_display = ("name", "code", "is_active", "created_by", "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "code")
 
 
 @admin.register(ItemUnit)

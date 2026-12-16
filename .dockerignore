@@ -1,0 +1,17 @@
+.git
+.gitignore
+.venv
+.pgdata
+.pgdata_test
+__pycache__
+*.pyc
+*.pyo
+staticfiles
+*.log
+.env
+.env.docker
+.env.docker.example
+.env.example
+.agents
+.gapcode
+.aws

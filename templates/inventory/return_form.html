@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}درخواست مرجوعی{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>درخواست مرجوعی کالا</h1><p class="subtitle">{{ req.item.name }} — {{ req.get_purpose_display|default:"نوع استفاده مشخص نشده" }}</p></div></div>
+<form method="post" class="card editor-form">{% csrf_token %}
+  {{ form.non_field_errors }}
+  <div class="editor-fields">{% for field in form %}{% include "partials/_field.html" with field=field %}{% endfor %}</div>
+  <div class="form-actions"><button class="btn btn-primary" type="submit">ارسال درخواست مرجوعی</button> <a class="btn" href="{% url 'inventory:holdings' %}">انصراف</a></div>
+</form>
+{% endblock %}

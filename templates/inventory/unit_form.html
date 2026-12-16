@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ title }}</h1>
+<p class="subtitle">واحدهای شمارش را انباردار تعریف می‌کند و همه‌جا (کالا و درخواست) فقط از بین همین واحدها انتخاب می‌شود.</p>
+<form method="post" class="card editor-form">{% csrf_token %}
+  {{ form.non_field_errors }}
+  <div class="editor-fields">{% for field in form %}{% include "partials/_field.html" %}{% endfor %}</div>
+  <button class="btn btn-primary" type="submit">ذخیره</button>
+</form>
+{% if units %}
+  <div class="card">
+    <h2>واحدهای ثبت‌شده</h2>
+    <ul>
+      {% for unit in units %}
+        <li>
+          <a href="{% url 'inventory:unit_edit' unit.pk %}">{{ unit.name }}</a>
+          — {{ unit.is_active|yesno:"فعال,غیرفعال" }} — {{ unit.allow_decimal|yesno:"اعشاری,فقط صحیح" }}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endif %}
+{% endblock %}

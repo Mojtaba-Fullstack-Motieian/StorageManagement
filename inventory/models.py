@@ -13,6 +13,16 @@ class TrackingMode(models.TextChoices):
     SERIAL = "serial", "رهگیری تک‌قطعه‌ای (شناسه برای هر قطعه)"
 
 
+class ItemClass(models.TextChoices):
+    SPECIALIZED = "specialized", "تخصصی"
+    GENERAL = "general", "عمومی"
+
+
+class ItemCondition(models.TextChoices):
+    NEW = "new", "نو"
+    USED = "used", "دست دوم"
+
+
 class UnitOfMeasure(models.TextChoices):
     PIECE = "pcs", "عدد"
     METER = "m", "متر"
@@ -47,6 +57,14 @@ class DocumentStatus(models.TextChoices):
 class RequestStatus(models.TextChoices):
     NEW = "new", "در انتظار بررسی انبار"
     ROUTE = "route", "نیازمند تعیین مسیر تأیید"
+    SPEC_DRAFT = "spec_draft", "در انتظار ارسال مشخصات توسط انبار"
+    SPEC_REVIEW = "spec_review", "در انتظار تأیید مشخصات توسط متقاضی"
+    SPEC_REJECTED = "spec_rejected", "مشخصات رد شد؛ در انتظار اقدام انبار"
+    SPEC_CONFIRMED = "spec_confirmed", "تأیید متقاضی؛ در انتظار ارسال برای مجوز"
+    SPLIT_REVIEW = "split_review", "پیشنهاد تأمین جزئی؛ در انتظار تأیید متقاضی"
+    SPLIT_REJECTED = "split_rejected", "پیشنهاد تأمین جزئی رد شد؛ در انتظار اقدام انبار"
+    SPLIT_CONFIRMED = "split_confirmed", "تأیید متقاضی؛ در انتظار ارسال برای مجوز"
+    PURCHASE_MIDDLE = "purchase_middle", "درخواست خرید در انتظار تأیید مدیر میانی"
     MIDDLE = "middle", "در انتظار تأیید مدیر میانی"
     CEO = "ceo", "در انتظار تأیید مدیرعامل"
     READY = "ready", "آماده تحویل"
@@ -69,25 +87,41 @@ class RequestCase(models.Model):
     )
 
 
+class RequestPurpose(models.TextChoices):
+    LOAN = "loan", "امانت"
+    PROJECT = "project", "نصب در پروژه"
+
+
 class GoodsRequest(models.Model):
     case = models.ForeignKey(RequestCase, null=True, on_delete=models.PROTECT, related_name="lines")
     position = models.PositiveIntegerField(default=1)
     requested_unit = models.CharField("واحد شمارش", max_length=50, blank=True)
-    needed_on = models.DateField("تاریخ نیاز", null=True)
+    needed_from = models.DateField("نیاز از تاریخ", null=True)
+    needed_to = models.DateField("نیاز تا تاریخ", null=True)
     requester = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     description = models.CharField("نام یا شرح کالا", max_length=200)
+    purpose = models.CharField("نوع استفاده", max_length=10, choices=RequestPurpose.choices, blank=True, default="")
     requested_quantity = models.DecimalField("مقدار درخواستی", max_digits=14, decimal_places=3)
     explanation = models.TextField("توضیح", blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     item = models.ForeignKey("Item", null=True, on_delete=models.PROTECT)
     quantity = models.DecimalField(max_digits=14, decimal_places=3)
     purchase = models.BooleanField(default=False)
-    status = models.CharField(max_length=12, choices=RequestStatus.choices, default=RequestStatus.NEW, db_index=True)
+    status = models.CharField(max_length=20, choices=RequestStatus.choices, default=RequestStatus.NEW, db_index=True)
     middle = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+")
     ceo = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+")
     policy = models.CharField(max_length=10, blank=True)
     policy_version = models.PositiveIntegerField(default=0)
     revision = models.PositiveIntegerField(default=0)
+    spec_text = models.TextField("مشخصات ارسالی انبار به متقاضی", blank=True)
+    requester_note = models.TextField("مشخصات مورد نظر متقاضی", blank=True)
+    spec_round = models.PositiveIntegerField("دور تبادل مشخصات", default=0)
+    available_quantity = models.DecimalField(
+        "مقدار قابل تأمین از موجودی", max_digits=14, decimal_places=3, default=Decimal("0")
+    )
+    shortfall_quantity = models.DecimalField(
+        "مقدار ناموجود (پیشنهاد خرید)", max_digits=14, decimal_places=3, default=Decimal("0")
+    )
 
     class Meta:
         constraints = [models.CheckConstraint(condition=Q(requested_quantity__gt=0, quantity__gt=0), name="positive_goods_request_quantity")]
@@ -107,6 +141,10 @@ class AuditEvent(models.Model):
     @property
     def status_label(self):
         status = self.details.get("after")
+        if self.kind == "return_requested":
+            return "درخواست مرجوعی ثبت شد"
+        if self.kind == "return_approved":
+            return "مرجوعی تأیید و به انبار وارد شد"
         return RequestStatus(status).label if status in RequestStatus.values else self.kind
 
     def save(self, *args, **kwargs):
@@ -121,6 +159,7 @@ class AuditEvent(models.Model):
 class Notification(models.Model):
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     event = models.ForeignKey(AuditEvent, on_delete=models.PROTECT)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
 
 
 class Project(models.Model):
@@ -175,27 +214,179 @@ class ApprovalPolicy(models.TextChoices):
     BOTH = "both", "مدیر میانی و سپس مدیرعامل"
 
 
+class Category(models.Model):
+    """دسته‌بندی کالا که انباردار تعریف می‌کند."""
+
+    name = models.CharField("نام دسته", max_length=120, unique=True)
+    parent = models.ForeignKey(
+        "self", verbose_name="دستهٔ والد", null=True, blank=True,
+        related_name="children", on_delete=models.PROTECT,
+    )
+
+    def clean(self):
+        super().clean()
+        if self.pk and self.parent_id:
+            parents = dict(Category.objects.values_list("pk", "parent_id"))
+            seen = {self.pk}
+            ancestor = self.parent_id
+            while ancestor:
+                if ancestor in seen:
+                    raise ValidationError({"parent": "دسته نمی‌تواند زیرمجموعهٔ خودش یا یکی از زیر‌دسته‌هایش باشد."})
+                seen.add(ancestor)
+                ancestor = parents.get(ancestor)
+
+    is_active = models.BooleanField("فعال", default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="ثبت‌کننده",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="categories_created",
+    )
+    created_at = models.DateTimeField("زمان ایجاد", auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "دسته‌بندی کالا"
+        verbose_name_plural = "دسته‌بندی کالاها"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Unit(models.Model):
+    """واحد شمارش کالا؛ انباردار آن را تعریف می‌کند و همه‌جا از همین فهرست انتخاب می‌شود."""
+
+    name = models.CharField("نام واحد", max_length=50, unique=True)
+    code = models.CharField(
+        "کد واحد",
+        max_length=30,
+        unique=True,
+        blank=True,
+        editable=False,
+        help_text="به‌صورت خودکار توسط سامانه اختصاص می‌یابد.",
+    )
+    is_active = models.BooleanField("فعال", default=True)
+    allow_decimal = models.BooleanField(
+        "اجازهٔ مقدار اعشاری",
+        default=True,
+        help_text="اگر خاموش باشد، مقدار این واحد باید عدد صحیح باشد.",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="ثبت‌کننده",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="units_created",
+    )
+    created_at = models.DateTimeField("زمان ایجاد", auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "واحد شمارش"
+        verbose_name_plural = "واحدهای شمارش"
+
+    def __str__(self) -> str:
+        return self.name
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if not self.code:
+            self.code = f"u{self.pk}"
+            Unit.objects.filter(pk=self.pk).update(code=self.code)
+
+
+def unit_allows_decimal(*, code=None, name=None) -> bool:
+    """آیا واحدِ داده‌شده اجازهٔ مقدار اعشاری می‌دهد؟ واحد نامشخص → True."""
+    unit = None
+    if code:
+        unit = Unit.objects.filter(code=code).first()
+    elif name:
+        unit = Unit.objects.filter(name=name).first()
+    return True if unit is None else unit.allow_decimal
+
+
 class Item(models.Model):
     """کالای انبار."""
 
     name = models.CharField("نام کالا", max_length=200)
+    category = models.ForeignKey(
+        Category,
+        verbose_name="دسته‌بندی",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="items",
+    )
+    item_class = models.CharField(
+        "دسته کالا",
+        max_length=12,
+        choices=ItemClass.choices,
+        default=ItemClass.GENERAL,
+        help_text="تخصصی: مشخصات کامل کالا پیش از تحویل باید توسط متقاضی تأیید شود.",
+    )
+    condition = models.CharField(
+        "وضعیت کالا (نو/دست دوم)",
+        max_length=10,
+        choices=ItemCondition.choices,
+        default=ItemCondition.NEW,
+        help_text="نو یا دست دوم بودن کالا؛ هنگام پاسخ به درخواست برای متقاضی نمایش داده می‌شود.",
+    )
+    is_loan = models.BooleanField(
+        "امانت است؟",
+        default=False,
+        help_text="اگر کالا امانتی است، منبع امانت هم ثبت می‌شود و برای متقاضی و تأییدکنندگان نمایش داده می‌شود.",
+    )
+    loan_source = models.CharField(
+        "امانت از کجا",
+        max_length=200,
+        blank=True,
+        help_text="نام شخص یا سازمانی که کالا از آن امانت گرفته شده است.",
+    )
     consumable = models.BooleanField("مصرفی است؟", null=True, blank=True)
     project_related = models.BooleanField("مرتبط با پروژه است؟", null=True, blank=True)
     project = models.ForeignKey(Project, verbose_name="پروژه", null=True, blank=True, on_delete=models.PROTECT)
     approval_policy = models.CharField("مجوز لازم برای خروج", max_length=10, choices=ApprovalPolicy.choices, null=True, blank=True)
     policy_version = models.PositiveIntegerField(default=0, editable=False)
-    internal_code = models.CharField("کد داخلی", max_length=50, unique=True)
+    internal_code = models.CharField(
+        "کد فنی",
+        max_length=50,
+        unique=True,
+        help_text="کد فنی کالا را انباردار وارد می‌کند و باید یکتا باشد.",
+    )
+    serial_number = models.CharField(
+        "سریال کالا",
+        max_length=40,
+        unique=True,
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="به‌صورت خودکار توسط سامانه به هر کالا اختصاص می‌یابد.",
+    )
+    specifications = models.TextField(
+        "مشخصات کامل کالا",
+        blank=True,
+        help_text="مشخصات دقیق کالا بدون محدودیت طول؛ برای کالای تخصصی الزامی است.",
+    )
     manufacturer_model_code = models.CharField(
         "کد مدل سازنده",
         max_length=100,
         blank=True,
-        help_text="اختیاری. مدل محصول را مشخص می‌کند و ممکن است روی چند قطعه یکسان تکرار شود.",
+        help_text="برای کالای تخصصی الزامی است. مدل محصول را مشخص می‌کند و ممکن است روی چند قطعه یکسان تکرار شود.",
+    )
+    location = models.CharField(
+        "مکان کالا",
+        max_length=200,
+        blank=True,
+        help_text="مکان نگهداری کالا در انبار؛ متن فارسی یا انگلیسی، با یا بدون عدد.",
     )
     unit = models.CharField(
-        "واحد شمارش", max_length=10, choices=UnitOfMeasure.choices, default=UnitOfMeasure.PIECE
+        "واحد شمارش", max_length=30, default=UnitOfMeasure.PIECE
     )
     min_stock = models.DecimalField(
-        "حداقل موجودی", max_digits=14, decimal_places=3, default=Decimal("0")
+        "حداقل موجودی", max_digits=14, decimal_places=3, default=Decimal("0"), editable=False
     )
     tracking_mode = models.CharField(
         "حالت رهگیری",
@@ -229,6 +420,12 @@ class Item(models.Model):
     def __str__(self) -> str:
         return f"{self.name} ({self.internal_code})"
 
+    def get_unit_display(self) -> str:
+        if not self.unit:
+            return ""
+        name = Unit.objects.filter(code=self.unit).values_list("name", flat=True).first()
+        return name or self.unit
+
     @property
     def is_serial_tracked(self) -> bool:
         return self.tracking_mode == TrackingMode.SERIAL
@@ -237,10 +434,6 @@ class Item(models.Model):
     def stock(self) -> Decimal:
         balance = getattr(self, "balance", None)
         return balance.quantity if balance else Decimal("0")
-
-    @property
-    def is_low_stock(self) -> bool:
-        return self.stock <= self.min_stock
 
     def has_posted_movements(self) -> bool:
         return DocumentLine.objects.filter(
@@ -253,6 +446,8 @@ class Item(models.Model):
             raise ValidationError({"project": "برای کالای مرتبط انتخاب پروژه الزامی است."})
         self.internal_code = (self.internal_code or "").strip()
         self.manufacturer_model_code = (self.manufacturer_model_code or "").strip()
+        if self.item_class == ItemClass.SPECIALIZED and not self.manufacturer_model_code:
+            raise ValidationError({"manufacturer_model_code": "برای کالای تخصصی، کد مدل سازنده الزامی است."})
         if not self.name:
             raise ValidationError({"name": "نام کالا الزامی است."})
         if not self.internal_code:
@@ -263,9 +458,6 @@ class Item(models.Model):
                     "tracking_mode": "برای کالای رهگیری تک‌قطعه‌ای، واحد شمارش باید «عدد» باشد."
                 }
             )
-        if self.min_stock is not None and self.min_stock < 0:
-            raise ValidationError({"min_stock": "حداقل موجودی نمی‌تواند منفی باشد."})
-
     def save(self, *args, **kwargs):
         if self.pk:
             previous = (
@@ -287,6 +479,35 @@ class Item(models.Model):
                 )
         self.full_clean(exclude=["created_by"], validate_unique=False)
         super().save(*args, **kwargs)
+        if not self.serial_number:
+            self.serial_number = f"ITM-{self.pk:06d}"
+            Item.objects.filter(pk=self.pk).update(serial_number=self.serial_number)
+
+
+class ItemImage(models.Model):
+    """تصویر کالا؛ فقط انباردار ثبت می‌کند و انباردار و مدیرعامل می‌بینند."""
+
+    item = models.ForeignKey(
+        Item, verbose_name="کالا", on_delete=models.CASCADE, related_name="images"
+    )
+    image = models.FileField("فایل تصویر", upload_to="item_images/%Y/%m/")
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="بارگذاری‌کننده",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField("زمان بارگذاری", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "تصویر کالا"
+        verbose_name_plural = "تصاویر کالا"
+        ordering = ("-created_at", "-pk")
+
+    def __str__(self) -> str:
+        return f"تصویر {self.pk} — {self.item.name}"
 
 
 class ItemBalance(models.Model):
@@ -590,6 +811,20 @@ class DocumentLineUnit(models.Model):
 
     def __str__(self) -> str:
         return self.serial_number or f"قطعه #{self.position + 1}"
+
+
+class GoodsReturn(models.Model):
+    goods_request = models.ForeignKey(GoodsRequest, on_delete=models.PROTECT, related_name="returns")
+    quantity = models.DecimalField("مقدار مرجوعی", max_digits=14, decimal_places=3)
+    reason = models.TextField("دلیل مرجوعی", blank=True)
+    units = models.ManyToManyField(ItemUnit, blank=True, related_name="goods_returns")
+    created_at = models.DateTimeField(auto_now_add=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="approved_returns")
+    approved_at = models.DateTimeField(null=True, blank=True)
+    document = models.OneToOneField(Document, null=True, blank=True, on_delete=models.PROTECT, related_name="goods_return")
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(quantity__gt=0), name="positive_goods_return_quantity")]
 
 
 class StockLedgerEntry(models.Model):

@@ -3,35 +3,40 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import mimetypes
 import uuid
 from decimal import Decimal
+from pathlib import Path
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q, Value
-from django.db.models.functions import Coalesce
-from django.http import Http404, JsonResponse
+from django.db.models import Count, Q
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from accounts.models import Role
 from . import services
-from .decorators import not_viewer, stock_required
+from .decorators import not_viewer, roles_required, stock_required
 from .workflow import audit
-from .forms import DocumentHeaderForm, DocumentLineFormSet, ItemForm
+from .forms import CategoryForm, DocumentHeaderForm, DocumentLineFormSet, ItemForm, UnitForm
 from .jalali import parse_jalali
 from .models import (
+    Category,
     Document,
     DocumentStatus,
     DocumentType,
     Item,
     ItemBalance,
+    ItemImage,
     ItemUnitStatus,
     StockLedgerEntry,
+    Unit,
 )
 
 DOC_TYPE_SLUGS = {
@@ -47,7 +52,7 @@ PAGE_SIZE = 25
 
 def _items_with_stock(queryset=None):
     queryset = queryset if queryset is not None else Item.objects.all()
-    return queryset.select_related("balance", "created_by")
+    return queryset.select_related("balance", "created_by", "category")
 
 
 def _parse_date_param(raw):
@@ -79,12 +84,6 @@ def dashboard(request):
 @login_required
 @stock_required
 def stock_dashboard(request):
-    low_stock_items = (
-        _items_with_stock(Item.objects.filter(is_active=True))
-        .annotate(stock_qty=Coalesce("balance__quantity", Value(Decimal("0"))))
-        .filter(stock_qty__lte=F("min_stock"))
-        .order_by("stock_qty", "name")[:10]
-    )
     recent_documents = (
         Document.objects.select_related("created_by", "posted_by")
         .annotate(line_count=Count("lines"))
@@ -101,7 +100,6 @@ def stock_dashboard(request):
         request,
         "inventory/dashboard.html",
         {
-            "low_stock_items": low_stock_items,
             "recent_documents": recent_documents,
             "recent_movements": recent_movements,
             "item_total": totals["total"],
@@ -115,12 +113,9 @@ def stock_dashboard(request):
 @stock_required
 def item_list(request):
     query = (request.GET.get("q") or "").strip()
-    low_only = request.GET.get("low") == "1"
     show_inactive = request.GET.get("inactive") == "1"
 
-    items = _items_with_stock().annotate(
-        stock_qty=Coalesce("balance__quantity", Value(Decimal("0")))
-    )
+    items = _items_with_stock()
     if query:
         items = items.filter(
             Q(name__icontains=query)
@@ -129,9 +124,6 @@ def item_list(request):
         )
     if not show_inactive:
         items = items.filter(is_active=True)
-    if low_only:
-        items = items.filter(stock_qty__lte=F("min_stock"))
-
     page, querystring = _paginate(request, items.order_by("name"))
     return render(
         request,
@@ -139,13 +131,61 @@ def item_list(request):
         {
             "page_obj": page,
             "query": query,
-            "low_only": low_only,
             "show_inactive": show_inactive,
             "incomplete_items": Item.objects.filter(Q(approval_policy__isnull=True) | Q(approval_policy="") | Q(consumable__isnull=True) | Q(project_related__isnull=True))
-            if request.user.can_post_inout and not (query or low_only or show_inactive) else (),
+            if request.user.can_post_inout and not (query or show_inactive) else (),
             "querystring": querystring,
         },
     )
+
+
+@login_required
+@roles_required(Role.STOREKEEPER)
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def categories(request, pk=None):
+    category = get_object_or_404(Category.objects.select_for_update(), pk=pk) if pk else None
+    before = {"name": category.name, "active": category.is_active, "parent": category.parent_id} if category else None
+    form = CategoryForm(request.POST if request.method == "POST" else None, instance=category)
+    if form.is_valid():
+        saved = form.save(commit=False)
+        if category is None:
+            saved.created_by = request.user
+        saved.save()
+        audit(request.user, "category_updated" if pk else "category_created", f"CATEGORY-{saved.pk}",
+              details={"before": before, "after": {"name": saved.name, "active": saved.is_active, "parent": saved.parent_id}})
+        messages.success(request, "دسته‌بندی کالا ذخیره شد.")
+        return redirect("inventory:categories")
+    return render(request, "inventory/category_form.html", {
+        "title": "دسته‌بندی کالاها",
+        "form": form,
+        "category_tree": form.category_tree,
+        "categories": Category.objects.select_related("parent").order_by("name"),
+    })
+
+
+@login_required
+@roles_required(Role.STOREKEEPER)
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def units(request, pk=None):
+    unit = get_object_or_404(Unit.objects.select_for_update(), pk=pk) if pk else None
+    before = {"name": unit.name, "active": unit.is_active} if unit else None
+    form = UnitForm(request.POST if request.method == "POST" else None, instance=unit)
+    if form.is_valid():
+        saved = form.save(commit=False)
+        if unit is None:
+            saved.created_by = request.user
+        saved.save()
+        audit(request.user, "unit_updated" if pk else "unit_created", f"UNIT-{saved.pk}",
+              details={"before": before, "after": {"name": saved.name, "active": saved.is_active}})
+        messages.success(request, "واحد شمارش ذخیره شد.")
+        return redirect("inventory:units")
+    return render(request, "inventory/unit_form.html", {
+        "title": "واحدهای شمارش",
+        "form": form,
+        "units": Unit.objects.order_by("name"),
+    })
 
 
 @login_required
@@ -187,7 +227,8 @@ def item_create(request):
     return render(
         request,
         "inventory/item_form.html",
-        {"form": form, "title": "کالای جدید", "item": None},
+        {"form": form, "title": "کالای جدید", "item": None,
+         "category_tree": list(Category.objects.values("id", "parent_id", "name"))},
     )
 
 
@@ -211,11 +252,85 @@ def item_edit(request, pk):
     return render(
         request,
         "inventory/item_form.html",
-        {"form": form, "title": f"ویرایش {item.name}", "item": item},
+        {"form": form, "title": f"ویرایش {item.name}", "item": item,
+         "category_tree": list(Category.objects.values("id", "parent_id", "name"))},
+    )
+
+
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+IMAGE_MAX_BYTES = 10 * 1024 * 1024
+
+
+@login_required
+@stock_required
+def item_images(request, pk):
+    """گالری تصاویر کالا؛ فقط انباردار و مدیرعامل."""
+    item = get_object_or_404(Item, pk=pk)
+    return render(
+        request,
+        "inventory/item_images.html",
+        {
+            "item": item,
+            "images": item.images.select_related("uploaded_by"),
+            "can_upload": request.user.can_post_inout,
+        },
     )
 
 
 @login_required
+@roles_required(Role.STOREKEEPER)
+@require_POST
+def item_image_upload(request, pk):
+    """بارگذاری چند تصویر برای یک کالا؛ فقط انباردار."""
+    item = get_object_or_404(Item, pk=pk)
+    files = request.FILES.getlist("images")
+    if not files:
+        messages.error(request, "هیچ فایلی انتخاب نشده است.")
+        return redirect("inventory:item_images", pk=item.pk)
+    saved = 0
+    for upload in files:
+        suffix = Path(upload.name or "").suffix.lower()
+        if suffix not in IMAGE_EXTENSIONS:
+            messages.error(request, f"فایل «{upload.name}» تصویر مجاز نیست (jpg، png، webp یا gif).")
+            continue
+        if upload.size > IMAGE_MAX_BYTES:
+            messages.error(request, f"حجم فایل «{upload.name}» بیش از ۱۰ مگابایت است.")
+            continue
+        ItemImage.objects.create(item=item, image=upload, uploaded_by=request.user)
+        saved += 1
+    if saved:
+        audit(request.user, "item_images_uploaded", item.internal_code, details={"item_id": item.pk, "count": saved})
+        messages.success(request, f"{saved} تصویر برای «{item.name}» ذخیره شد.")
+    return redirect("inventory:item_images", pk=item.pk)
+
+
+@login_required
+@roles_required(Role.STOREKEEPER)
+@require_POST
+def item_image_delete(request, pk):
+    """حذف تصویر کالا؛ فقط انباردار."""
+    image = get_object_or_404(ItemImage.objects.select_related("item"), pk=pk)
+    item = image.item
+    image.image.delete(save=False)
+    image.delete()
+    audit(request.user, "item_image_deleted", item.internal_code, details={"item_id": item.pk})
+    messages.success(request, "تصویر حذف شد.")
+    return redirect("inventory:item_images", pk=item.pk)
+
+
+@login_required
+@stock_required
+def item_image_file(request, pk):
+    """ارسال فایل تصویر با کنترل دسترسی؛ فقط انباردار و مدیرعامل."""
+    image = get_object_or_404(ItemImage, pk=pk)
+    try:
+        handle = image.image.open("rb")
+    except FileNotFoundError:
+        raise Http404("فایل تصویر یافت نشد.")
+    content_type = mimetypes.guess_type(image.image.name)[0] or "application/octet-stream"
+    return FileResponse(handle, content_type=content_type)
+
+
 @require_GET
 @stock_required
 def item_units_api(request, pk):
@@ -548,12 +663,9 @@ def document_delete(request, pk):
 @stock_required
 def report_stock(request):
     query = (request.GET.get("q") or "").strip()
-    low_only = request.GET.get("low") == "1"
     show_inactive = request.GET.get("inactive") == "1"
 
-    items = _items_with_stock().annotate(
-        stock_qty=Coalesce("balance__quantity", Value(Decimal("0")))
-    )
+    items = _items_with_stock()
     if query:
         items = items.filter(
             Q(name__icontains=query)
@@ -562,9 +674,6 @@ def report_stock(request):
         )
     if not show_inactive:
         items = items.filter(is_active=True)
-    if low_only:
-        items = items.filter(stock_qty__lte=F("min_stock"))
-
     rows = list(items.order_by("name"))
     return render(
         request,
@@ -572,7 +681,6 @@ def report_stock(request):
         {
             "rows": rows,
             "query": query,
-            "low_only": low_only,
             "show_inactive": show_inactive,
             "generated_at": timezone.localtime(),
         },

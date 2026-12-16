@@ -1,13 +1,33 @@
 {% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}{{ title }}{% endblock %}
+{% block container_class %}workflow-queue{% endblock %}
 {% block content %}
-<h1>{{ title }}</h1>
-{% if mode == "new" %}
-<p>برای تعیین مسیر یا جایگزینی تأییدکنندهٔ غیرفعال، درخواست را باز کنید و مدیر میانی را برای قلم مربوط انتخاب کنید.</p>
-{% endif %}
-<table class="table"><thead><tr><th>شماره</th><th>شرح</th><th>وضعیت</th><th>زمان ثبت (تهران)</th></tr></thead><tbody>
-{% for row in rows %}<tr>
-  <td><a href="{% url 'inventory:request_detail' row.case_id|default:row.pk %}">REQ-{{ row.case_id|default:row.pk }}</a></td>
-  <td>{{ row.description }}</td><td>{{ row.get_status_display }}</td><td>{{ row.created_at|date:"Y-m-d H:i:s T" }}</td>
-</tr>{% empty %}<tr><td colspan="4">درخواستی در این کارتابل نیست.</td></tr>{% endfor %}
-</tbody></table>
+<div class="page-head">
+  <div>
+    <h1>{{ title }}</h1>
+    {% if mode == "new" %}
+      <div class="subtitle">برای تعیین مسیر یا جایگزینی تأییدکنندهٔ غیرفعال، درخواست را باز کنید و مدیر میانی را برای قلم مربوط انتخاب کنید.</div>
+    {% endif %}
+  </div>
+</div>
+<div class="card queue-card">
+  <div class="table-wrap">
+    <table class="data queue-table">
+      <thead><tr><th scope="col">شماره</th><th scope="col">شرح</th><th scope="col">وضعیت</th><th scope="col">زمان ثبت (تهران)</th></tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td><a class="queue-number" href="{% url 'inventory:request_detail' row.case_id|default:row.pk %}">REQ-{{ row.case_id|default:row.pk }}</a></td>
+          <td>{{ row.description }}</td>
+          <td><span class="queue-status queue-status-{{ row.status }}">{{ row.get_status_display }}</span></td>
+          <td class="nowrap">{{ row.created_at|jalali }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="table-empty">درخواستی در این کارتابل نیست.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
 {% endblock %}

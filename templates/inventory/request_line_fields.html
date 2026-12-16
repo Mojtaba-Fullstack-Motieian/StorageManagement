@@ -1,9 +1,11 @@
-<fieldset class="card">
+<fieldset class="request-line-card">
   <legend>قلم کالا</legend>
   {{ line.non_field_errors }}
-  {% for field in line %}
-    {% if field.name == "DELETE" %}<span hidden>{{ field }}</span>
-    {% else %}{% include "partials/_field.html" with field=field %}{% endif %}
-  {% endfor %}
+  <div class="request-fields-grid">
+    {% for field in line %}
+      {% if field.name == "DELETE" %}<span hidden>{{ field }}</span>
+      {% else %}<div{% if field.name == 'explanation' %} class="request-field-full"{% endif %}>{% include "partials/_field.html" with field=field %}</div>{% endif %}
+    {% endfor %}
+  </div>
   <button type="button" class="btn remove-line">حذف قلم</button>
 </fieldset>

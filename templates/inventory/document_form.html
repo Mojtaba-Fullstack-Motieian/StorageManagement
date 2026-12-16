@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% load static wms_extras %}
 {% block title %}{{ doc_type_label }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.css' %}">{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -35,7 +36,7 @@
 
 {{ item_meta_json|json_script:"item-meta" }}
 
-<form method="post" id="document-form" novalidate
+<form method="post" id="document-form" class="editor-form" novalidate
       data-doc-type="{{ doc_type }}"
       data-units-url="{% url 'inventory:item_units_api' 0 %}">
   {% csrf_token %}
@@ -86,5 +87,7 @@
 {% endblock %}
 
 {% block extra_scripts %}
+  <script src="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.js' %}"></script>
+  <script src="{% static 'js/form_dates.js' %}"></script>
   <script src="{% static 'js/document_form.js' %}"></script>
 {% endblock %}

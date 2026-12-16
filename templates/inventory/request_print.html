@@ -1,4 +1,4 @@
-<!doctype html>
+{% load wms_extras %}<!doctype html>
 <html lang="fa" dir="rtl">
 <meta charset="utf-8">
 <title>فرم درخواست کالا REQ-{{ case.pk }}</title>
@@ -30,7 +30,7 @@
 <button type="button" onclick="window.print()">چاپ / ذخیره به‌صورت PDF</button>
 <header>
   <h1>{{ company }} — فرم درخواست کالا{% if unfinished %} — در حال بررسی{% endif %}</h1>
-  <p><span>شماره: <bdi>REQ-{{ case.pk }}</bdi></span><span>تاریخ ثبت: <bdi dir="ltr">{{ case.created_at|date:"Y/m/d H:i T" }}</bdi></span>
+  <p><span>شماره: <bdi>REQ-{{ case.pk }}</bdi></span><span>تاریخ ثبت: <bdi dir="ltr">{{ case.created_at|jalali }}</bdi></span>
     <span>متقاضی: {{ case.requester.display_name }}</span><span>وضعیت: {{ status }}</span>
     <span>پروژه: {% if case.project %}<bdi>{{ case.project.code }}</bdi> — {{ case.project.name }}{% else %}—{% endif %}</span>
     <span>تسک: {{ case.task.name|default:"—" }}</span></p>
@@ -44,14 +44,33 @@
 <tr><td>{{ row.position }}</td>
   <td>{% for serial in row.serials %}<div><bdi>{{ serial }}</bdi></div>{% empty %}{% if row.item.is_serial_tracked and row.status != "delivered" %}پس از تحویل ثبت می‌شود{% else %}—{% endif %}{% endfor %}</td>
   <td class="description">{{ row.description }}</td>
-  <td>{% if row.item %}{{ row.item.name }}{% elif row.purchase %}درخواست خرید{% else %}هنوز انتخاب نشده{% endif %}</td>
+  <td>{% if row.item %}{{ row.item.name }}{% if row.item.condition %} ({{ row.item.get_condition_display }}){% endif %}{% if row.item.is_loan %}<br>امانت از: {{ row.item.loan_source }}{% endif %}{% elif row.purchase %}درخواست خرید{% else %}هنوز انتخاب نشده{% endif %}</td>
   <td>{{ row.requested_quantity }}{% if row.quantity != row.requested_quantity %}<br>بررسی‌شده: {{ row.quantity }}{% if row.status == "delivered" %}<br>تحویلی: {{ row.quantity }}{% endif %}{% endif %}</td>
-  <td>{{ row.requested_unit }}</td><td>{{ row.needed_on|date:"Y/m/d" }}</td>
+  <td>{{ row.requested_unit }}</td><td>{% if row.needed_from %}<bdi dir="ltr">{{ row.needed_from|jalali }}</bdi>{% if row.needed_to %} تا <bdi dir="ltr">{{ row.needed_to|jalali }}</bdi>{% endif %}{% else %}—{% endif %}</td>
   <td>{{ row.get_status_display }}{% if row.purchase %} — خرید{% endif %}</td></tr>
 {% if row.explanation %}<tr><td colspan="8" class="notes">توضیح قلم {{ row.position }}: {{ row.explanation }}</td></tr>{% endif %}
 {% endfor %}
 {% if case.explanation %}<tr><td colspan="8" class="notes">توضیحات: {{ case.explanation }}</td></tr>{% endif %}
 </tbody></table>
+{% if spec_history %}
+<section class="spec-history">
+  <h2>سابقه تبادل مشخصات بین انبار و متقاضی</h2>
+  <table>
+    <thead><tr><th>ردیف</th><th>اقدام</th><th>کاربر</th><th>متن مشخصات / یادداشت</th><th>زمان</th></tr></thead>
+    <tbody>
+    {% for event in spec_history %}
+      <tr>
+        <td>{{ event.details.line|default:"—" }}</td>
+        <td class="notes">{{ event.status_label }}</td>
+        <td>{{ event.signed_name|default:event.actor.display_name|default:"سامانه" }}</td>
+        <td class="notes">{% if event.details.spec %}{{ event.details.spec }}{% elif event.details.note %}{{ event.details.note }}{% else %}—{% endif %}</td>
+        <td><bdi dir="ltr">{{ event.at|jalali }}</bdi></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 {% if slots %}<section class="signatures"><h2>تصویر امضاهای ثبت‌شده</h2>
   {% for slot in slots %}
   {% if forloop.counter0|divisibleby:"2" %}<div class="signature-row">{% endif %}
