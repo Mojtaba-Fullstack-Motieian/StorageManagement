@@ -1,87 +1,130 @@
-{% load wms_extras %}<!doctype html>
+{% load static wms_extras %}<!doctype html>
 <html lang="fa" dir="rtl">
-<meta charset="utf-8">
-<title>فرم درخواست کالا REQ-{{ case.pk }}</title>
-<style>
-  @page { size: A4 portrait; margin: 12mm; }
-  body { font: 12px/1.6 Tahoma, Arial, sans-serif; max-width: 186mm; margin: 1rem auto; }
-  header { border-bottom: 2px solid; margin-bottom: 3mm; break-inside: avoid; }
-  h1 { font-size: 17px; text-align: center; margin: 3mm 0; }
-  header p { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1mm 4mm; margin: 2mm 0; }
-  table { border-collapse: collapse; table-layout: fixed; width: 100%; }
-  thead { display: table-header-group; }
-  th, td { border: 1px solid #767676; padding: 5px; vertical-align: top; overflow-wrap: anywhere; }
-  th { background: #edf1f4; vertical-align: middle; }
-  tr { break-inside: avoid; }
-  td { text-align: center; }
-  td.notes, td.description { text-align: right; }
-  td:first-child, th:first-child { width: 5%; }
-  td.notes { white-space: pre-wrap; width: auto; }
-  .signatures { margin-top: 14px; }
-  .signatures h2 { font-size: 14px; margin: 0 0 2mm; break-after: avoid; }
-  .signature-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3mm; margin-bottom: 3mm; break-inside: avoid; }
-  .slot { border: 1px solid #767676; text-align: center; overflow-wrap: anywhere; }
-  .slot strong { display: block; padding: 1.5mm; background: #edf1f4; border-bottom: 1px solid #bbb; }
-  .slot img { display: block; margin: 2mm auto; width: 52mm; max-width: 95%; height: 23mm; object-fit: contain; }
-  .actions { font-size: 11px; border-top: 1px solid #bbb; padding: 1.5mm; }
-  .actions bdi { white-space: nowrap; }
-  @media print { body { max-width: none; margin: 0; } button { display: none; } }
-</style>
-<button type="button" onclick="window.print()">چاپ / ذخیره به‌صورت PDF</button>
-<header>
-  <h1>{{ company }} — فرم درخواست کالا{% if unfinished %} — در حال بررسی{% endif %}</h1>
-  <p><span>شماره: <bdi>REQ-{{ case.pk }}</bdi></span><span>تاریخ ثبت: <bdi dir="ltr">{{ case.created_at|jalali }}</bdi></span>
-    <span>متقاضی: {{ case.requester.display_name }}</span><span>وضعیت: {{ status }}</span>
-    <span>پروژه: {% if case.project %}<bdi>{{ case.project.code }}</bdi> — {{ case.project.name }}{% else %}—{% endif %}</span>
-    <span>تسک: {{ case.task.name|default:"—" }}</span></p>
-</header>
-<table>
-<thead><tr><th>ردیف</th><th>شماره سریال یا شناسه قطعه</th>
-  <th>نام و مشخصات اعلام‌شده</th><th>نام کالا در سامانه</th>
-  <th>مقدار</th><th>واحد</th><th>تاریخ نیاز</th><th>وضعیت قلم</th></tr></thead>
-<tbody>
-{% for row in rows %}
-<tr><td>{{ row.position }}</td>
-  <td>{% for serial in row.serials %}<div><bdi>{{ serial }}</bdi></div>{% empty %}{% if row.item.is_serial_tracked and row.status != "delivered" %}پس از تحویل ثبت می‌شود{% else %}—{% endif %}{% endfor %}</td>
-  <td class="description">{{ row.description }}</td>
-  <td>{% if row.item %}{{ row.item.name }}{% if row.item.condition %} ({{ row.item.get_condition_display }}){% endif %}{% if row.item.is_loan %}<br>امانت از: {{ row.item.loan_source }}{% endif %}{% elif row.purchase %}درخواست خرید{% else %}هنوز انتخاب نشده{% endif %}</td>
-  <td>{{ row.requested_quantity }}{% if row.quantity != row.requested_quantity %}<br>بررسی‌شده: {{ row.quantity }}{% if row.status == "delivered" %}<br>تحویلی: {{ row.quantity }}{% endif %}{% endif %}</td>
-  <td>{{ row.requested_unit }}</td><td>{% if row.needed_from %}<bdi dir="ltr">{{ row.needed_from|jalali }}</bdi>{% if row.needed_to %} تا <bdi dir="ltr">{{ row.needed_to|jalali }}</bdi>{% endif %}{% else %}—{% endif %}</td>
-  <td>{{ row.get_status_display }}{% if row.purchase %} — خرید{% endif %}</td></tr>
-{% if row.explanation %}<tr><td colspan="8" class="notes">توضیح قلم {{ row.position }}: {{ row.explanation }}</td></tr>{% endif %}
-{% endfor %}
-{% if case.explanation %}<tr><td colspan="8" class="notes">توضیحات: {{ case.explanation }}</td></tr>{% endif %}
-</tbody></table>
-{% if spec_history %}
-<section class="spec-history">
-  <h2>سابقه تبادل مشخصات بین انبار و متقاضی</h2>
-  <table>
-    <thead><tr><th>ردیف</th><th>اقدام</th><th>کاربر</th><th>متن مشخصات / یادداشت</th><th>زمان</th></tr></thead>
-    <tbody>
-    {% for event in spec_history %}
-      <tr>
-        <td>{{ event.details.line|default:"—" }}</td>
-        <td class="notes">{{ event.status_label }}</td>
-        <td>{{ event.signed_name|default:event.actor.display_name|default:"سامانه" }}</td>
-        <td class="notes">{% if event.details.spec %}{{ event.details.spec }}{% elif event.details.note %}{{ event.details.note }}{% else %}—{% endif %}</td>
-        <td><bdi dir="ltr">{{ event.at|jalali }}</bdi></td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-</section>
-{% endif %}
-{% if slots %}<section class="signatures"><h2>تصویر امضاهای ثبت‌شده</h2>
-  {% for slot in slots %}
-  {% if forloop.counter0|divisibleby:"2" %}<div class="signature-row">{% endif %}
-  <div class="slot">
-    <strong>{{ slot.title }}{% if slot.name %}: {{ slot.name }}{% endif %}</strong>
-    <img alt="تصویر امضای ثبت‌شده" src="data:image/png;base64,{{ slot.image }}">
-    <div class="actions">{% for position, action, at in slot.actions %}
-      <div>{{ action }}{% if slot.title != "متقاضی" %}، ردیف {{ position }}{% endif %} — <bdi dir="ltr">{{ at|date:"Y/m/d H:i:s T" }}</bdi></div>
-    {% endfor %}</div>
-  </div>
-  {% if forloop.counter|divisibleby:"2" or forloop.last %}</div>{% endif %}
-  {% endfor %}
-</section>{% endif %}
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>درخواست کالا | REQ-{{ case.pk }}</title>
+  <link rel="stylesheet" href="{% static 'css/request_print.css' %}">
+</head>
+<body>
+  <nav class="print-toolbar" aria-label="گزینه‌های چاپ">
+    <a href="{% url 'inventory:request_detail' case.pk %}">بازگشت به درخواست</a>
+    <a href="{% url 'inventory:request_print' case.pk %}"{% if not detailed %} aria-current="page"{% endif %}>نسخهٔ خلاصه</a>
+    <a href="{% url 'inventory:request_print' case.pk %}?details=1"{% if detailed %} aria-current="page"{% endif %}>نسخهٔ با جزئیات</a>
+    <button type="button" onclick="window.print()">چاپ / ذخیره PDF</button>
+  </nav>
+
+  <main class="sheet">
+    <header class="masthead">
+      <div class="brand">
+        <img src="{% static 'behpajooh-logo.png' %}" alt="لوگوی به‌پژوه" width="64" height="64">
+        <div>
+          <div class="company">{{ company }}</div>
+          <h1>فرم درخواست کالا</h1>
+          <div class="prepared-at">زمان تهیهٔ نسخه: <bdi dir="ltr">{{ prepared_at|jalali_fa }}</bdi></div>
+        </div>
+      </div>
+      <div class="reference"><span>شمارهٔ درخواست</span><strong><bdi>REQ-{{ case.pk }}</bdi></strong><span class="status">{{ status }}</span></div>
+    </header>
+
+    <dl class="metadata">
+      <div><dt>متقاضی</dt><dd>{{ case.requester.display_name }}</dd></div>
+      <div><dt>تاریخ ثبت</dt><dd><bdi dir="ltr">{{ case.created_at|jalali_fa }}</bdi></dd></div>
+      <div><dt>پروژه</dt><dd>{% if case.project %}{{ case.project.name }} · <bdi>{{ case.project.code }}</bdi>{% else %}—{% endif %}</dd></div>
+      <div><dt>تسک</dt><dd>{{ case.task.name|default:"—" }}</dd></div>
+    </dl>
+    {% if case.explanation %}<aside class="case-note"><strong>توضیحات درخواست</strong><div>{{ case.explanation|linebreaksbr }}</div></aside>{% endif %}
+
+    <section aria-labelledby="items-heading">
+      <h2 id="items-heading">اقلام درخواست <span class="count">{{ rows|length }} قلم</span></h2>
+      <table class="items">
+        <colgroup><col class="index"><col class="description"><col class="amount"><col class="deadline"><col class="outcome"></colgroup>
+        <thead><tr><th scope="col">ردیف</th><th scope="col">شرح کالا و تأمین</th><th scope="col">مقدار و واحد</th><th scope="col">تاریخ نیاز</th><th scope="col">نتیجه</th></tr></thead>
+        {% for row in rows %}
+        <tbody class="item-row">
+          <tr>
+            <th scope="row">{{ row.position }}</th>
+            <td>
+              <strong>{{ row.description }}</strong>
+              {% if row.item %}<div class="secondary">کالای سامانه: {{ row.item.name }}{% if row.item.condition %} ({{ row.item.get_condition_display }}){% endif %}</div>
+                {% if row.item.is_loan %}<div class="secondary">امانت از: {{ row.item.loan_source }}</div>{% endif %}
+              {% endif %}
+              {% if row.purpose %}<div class="secondary">نوع استفاده: {{ row.get_purpose_display }}</div>{% endif %}
+              {% if row.serials %}
+                <div class="secondary">شماره سریال یا شناسه: {% for serial in row.serials|slice:":2" %}<bdi>{{ serial }}</bdi>{% if not forloop.last %}، {% endif %}{% endfor %}
+                  {% if row.serials|length > 2 %}<span class="appendix-marker"> · فهرست کامل در پیوست</span>{% endif %}</div>
+              {% elif row.item.is_serial_tracked and not row.purchase and row.status != "delivered" %}
+                <div class="secondary">شماره سریال پس از تحویل ثبت می‌شود.</div>
+              {% endif %}
+              {% if row.explanation %}<div class="secondary item-note">توضیح: {{ row.explanation|linebreaksbr }}</div>{% endif %}
+            </td>
+            <td>
+              <div><span class="secondary">درخواستی:</span> <strong>{{ row.requested_quantity|qty }}</strong>{% if row.requested_unit %} {{ row.requested_unit }}{% endif %}</div>
+              {% if row.print_delivery %}
+                <div class="delivered"><span>تحویل‌شده:</span> <strong>{{ row.print_delivery.delivered_quantity|qty }}</strong> {{ row.item.get_unit_display }}</div>
+              {% elif row.item and not row.purchase and row.status != "delivered" and row.quantity != row.requested_quantity %}
+                <div class="secondary">بررسی‌شده: {{ row.quantity|qty }} {{ row.item.get_unit_display }}</div>
+              {% endif %}
+              {% if row.shortfall_quantity and not row.purchase %}<div class="secondary">کسری برای خرید: {{ row.shortfall_quantity|qty }}{% if row.requested_unit %} {{ row.requested_unit }}{% endif %}</div>{% endif %}
+            </td>
+            <td>
+              {% if row.needed_from and row.needed_to %}<bdi dir="ltr">{{ row.needed_from|jalali }}</bdi><br>تا <bdi dir="ltr">{{ row.needed_to|jalali }}</bdi>
+              {% elif row.needed_to %}تا <bdi dir="ltr">{{ row.needed_to|jalali }}</bdi>
+              {% elif row.needed_from %}از <bdi dir="ltr">{{ row.needed_from|jalali }}</bdi>
+              {% else %}—{% endif %}
+            </td>
+            <td>
+              <strong>{{ row.get_status_display }}</strong>
+              {% if row.purchase %}<div class="secondary">مسیر تأمین: خرید</div>{% endif %}
+              {% if row.print_delivery %}<div class="secondary">سند خروج: <bdi>{{ row.print_delivery.document__number }}</bdi><br><bdi dir="ltr">{{ row.print_delivery.document__date|jalali }}</bdi></div>{% endif %}
+            </td>
+          </tr>
+        </tbody>
+        {% empty %}<tbody><tr><td colspan="5">قابل نمایش نیست.</td></tr></tbody>{% endfor %}
+      </table>
+    </section>
+
+    {% if slots %}<section class="signatures" aria-labelledby="signatures-heading">
+      <h2 id="signatures-heading">امضاهای ثبت‌شده</h2>
+      {% for slot in slots %}
+      {% if forloop.counter0|divisibleby:"2" %}<div class="signature-row">{% endif %}
+        <article class="slot">
+          <strong>{{ slot.title }}{% if slot.name %}: {{ slot.name }}{% endif %}</strong>
+          <img alt="تصویر امضای ثبت‌شده" src="data:image/png;base64,{{ slot.image }}">
+          <ul class="actions">{% for position, action, at in slot.actions %}
+            <li>{{ action }}{% if slot.title != "متقاضی" or action != "ارسال درخواست" %}، ردیف {{ position }}{% endif %} · <bdi dir="ltr">{{ at|jalali }}</bdi></li>
+          {% endfor %}</ul>
+        </article>
+      {% if forloop.counter|divisibleby:"2" or forloop.last %}</div>{% endif %}
+      {% endfor %}
+    </section>{% endif %}
+
+    {% if serial_appendix or detailed and spec_history %}
+    <section class="appendix" aria-labelledby="appendix-heading">
+      <h2 id="appendix-heading">پیوست درخواست <bdi>REQ-{{ case.pk }}</bdi></h2>
+      {% if serial_appendix %}
+        <h3>فهرست کامل شماره سریال و شناسه قطعات</h3>
+        {% for row in serial_appendix %}
+          <h4>ردیف {{ row.position }} · {{ row.item.name }}</h4>
+          <ul class="serial-grid">{% for serial in row.serials %}<li><bdi>{{ serial }}</bdi></li>{% endfor %}</ul>
+        {% endfor %}
+      {% endif %}
+      {% if detailed and spec_history %}
+      <h3>سابقه تبادل مشخصات بین انبار و متقاضی</h3>
+      <table class="history">
+        <thead><tr><th scope="col">ردیف</th><th scope="col">اقدام و کاربر</th><th scope="col">مشخصات / یادداشت</th><th scope="col">زمان</th></tr></thead>
+        <tbody>{% for event in spec_history %}
+          <tr><th scope="row">{{ event.details.line|default:"—" }}</th>
+            <td><strong>{{ event.status_label }}</strong><div class="secondary">{% if event.signed_name %}{{ event.signed_name }}{% elif event.actor %}{{ event.actor.display_name }}{% else %}سامانه{% endif %}</div></td>
+            <td>{% if event.details.spec %}{{ event.details.spec|linebreaksbr }}{% elif event.details.note %}{{ event.details.note|linebreaksbr }}{% else %}—{% endif %}</td>
+            <td><bdi dir="ltr">{{ event.at|jalali }}</bdi></td>
+          </tr>
+        {% endfor %}</tbody>
+      </table>
+      {% endif %}
+    </section>
+    {% endif %}
+    <footer><bdi>REQ-{{ case.pk }}</bdi><span>{{ company }} · سامانهٔ مدیریت انبار</span></footer>
+  </main>
+</body>
 </html>

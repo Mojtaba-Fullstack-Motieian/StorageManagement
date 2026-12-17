@@ -20,7 +20,9 @@ class DesktopNotificationTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 401)
         response = self.client.post(reverse("inventory:desktop_session"), data=json.dumps({"username": self.user.username, "password": "Test@12345"}), content_type="application/json")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual([row["id"] for row in self.client.get(url).json()["notifications"]], [self.notification.pk])
+        result = self.client.get(url).json()
+        self.assertEqual(result["count"], 1)
+        self.assertEqual([row["id"] for row in result["notifications"]], [self.notification.pk])
         other_ack = reverse("inventory:desktop_acknowledge", args=[self.other_notification.pk])
         self.assertEqual(self.client.post(other_ack).status_code, 404)
         ack = reverse("inventory:desktop_acknowledge", args=[self.notification.pk])
@@ -31,6 +33,19 @@ class DesktopNotificationTests(TestCase):
     def test_invalid_credentials_are_rejected(self):
         response = self.client.post(reverse("inventory:desktop_session"), data=json.dumps({"username": self.user.username, "password": "wrong"}), content_type="application/json")
         self.assertEqual(response.status_code, 401)
+
+    def test_count_includes_notifications_beyond_page_limit(self):
+        Notification.objects.bulk_create([
+            Notification(recipient=self.user, event=self.notification.event) for _ in range(105)
+        ])
+        self.client.force_login(self.user)
+        result = self.client.get(reverse("inventory:desktop_notifications")).json()
+        self.assertEqual(result["count"], 106)
+        self.assertEqual(len(result["notifications"]), 100)
+        after_id = result["notifications"][99]["id"]
+        later = self.client.get(reverse("inventory:desktop_notifications"), {"after_id": after_id}).json()
+        self.assertEqual(later["new_count"], 6)
+        self.assertGreater(later["latest_id"], after_id)
 
     def test_session_and_acknowledgement_require_csrf(self):
         client = Client(enforce_csrf_checks=True)

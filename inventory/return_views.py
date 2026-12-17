@@ -73,7 +73,7 @@ def holdings(request):
     rows = delivered_requests().prefetch_related("returns")
     if not warehouse:
         rows = rows.filter(requester=request.user)
-    groups = [("امانت", []), ("نصب در پروژه", []), ("نوع استفاده مشخص نشده", [])]
+    groups = [("امانت", []), ("پروژه", []), ("نوع استفاده مشخص نشده", [])]
     for req in rows.order_by("-created_at", "-pk"):
         returns = list(req.returns.all())
         approved = sum((row.quantity for row in returns if row.approved_at), Decimal("0"))

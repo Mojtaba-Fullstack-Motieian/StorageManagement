@@ -94,8 +94,8 @@ def route(req, actor, *, policy=None, middle=None, kind="routed", reason="", sig
     req.policy = policy or ""
     req.policy_version = item.policy_version if item else 0
     req.middle = find_middle(req, middle) if middle else find_middle(req)
-    ceos = list(active_users(Role.CEO).exclude(pk=req.requester_id)[:2])
-    req.ceo = ceos[0] if len(ceos) == 1 else None
+    ceos = list(active_users(Role.CEO).exclude(pk=req.requester_id).order_by("id")[:1])
+    req.ceo = ceos[0] if ceos else None
     if not req.policy:
         status = State.ROUTE
     elif req.policy == ApprovalPolicy.NONE:
@@ -326,7 +326,11 @@ def process(pk, actor, action, data):
         }.get(status)
         if expected is None:
             raise ValidationError("این درخواست در وضعیت تأیید نیست.")
-        if expected != (actor.role, actor.pk) or actor.pk == req.requester_id:
+        if status == State.CEO:
+            if actor.role != Role.CEO or actor.pk == req.requester_id:
+                raise PermissionDenied
+            req.ceo = actor
+        elif expected != (actor.role, actor.pk) or actor.pk == req.requester_id:
             raise PermissionDenied
         if data.get("revision") != req.revision:
             raise ValidationError("درخواست تغییر کرده است؛ نسخه جدید را دوباره بررسی کنید.")
@@ -340,8 +344,8 @@ def process(pk, actor, action, data):
             if req.item_id:
                 # خریدِ ناشی از تفکیک تأمین: مشخصات کالا معلوم است و رفت‌وبرگشت مشخصات لازم نیست.
                 if req.policy == ApprovalPolicy.BOTH:
-                    ceos = list(active_users(Role.CEO).exclude(pk=req.requester_id)[:2])
-                    req.ceo = ceos[0] if len(ceos) == 1 else None
+                    ceos = list(active_users(Role.CEO).exclude(pk=req.requester_id).order_by("id")[:1])
+                    req.ceo = ceos[0] if ceos else None
                     next_status = State.CEO if req.ceo_id else State.ROUTE
                 else:
                     next_status = State.PURCHASED
@@ -395,6 +399,20 @@ def process(pk, actor, action, data):
             DocumentLineUnit(line=line, unit=unit, position=index) for index, unit in enumerate(units)
         ])
         post_document(doc.pk, actor)
+    elif action == "upload_purchase_receipt":
+        if not actor.can_post_inout:
+            raise PermissionDenied
+        if status != State.PURCHASED or not req.purchase:
+            raise ValidationError("ثبت تصویر رسید خرید فقط برای درخواست خرید تأییدشده مجاز است.")
+        image = data.get("purchase_receipt_image")
+        if not image:
+            raise ValidationError("انتخاب فایل تصویر رسید خرید الزامی است.")
+        ext = (getattr(image, "name", "") or "").lower().rsplit(".", 1)[-1]
+        if ext not in ("png", "jpg", "jpeg", "webp", "pdf"):
+            raise ValidationError("فرمت فایل باید PNG، JPG، WEBP یا PDF باشد.")
+        req.purchase_receipt_image = image
+        req.save(update_fields=["purchase_receipt_image"])
+        event(req, actor, "purchase_receipt_uploaded", file=req.purchase_receipt_image.name)
     else:
         raise PermissionDenied
     return True

@@ -6,7 +6,7 @@
 {% if req.case_id %}<p><a href="{% url 'inventory:request_detail' req.case_id %}">همه اقلام این درخواست</a> · <a href="{% url 'inventory:request_print' req.case_id %}">چاپ فرم درخواست</a></p>{% endif %}
 <div class="card">
   <p>{{ req.description }} — مقدار درخواستی: {{ req.requested_quantity }} — نوع استفاده: {{ req.get_purpose_display|default:"مشخص نشده" }}</p>
-  {% if req.needed_from %}<p>بازه نیاز: {{ req.needed_from|jalali }}{% if req.needed_to %} تا {{ req.needed_to|jalali }}{% endif %}</p>{% endif %}
+  {% if req.needed_from or req.needed_to %}<p>تاریخ نیاز: {% if req.needed_from %}{{ req.needed_from|jalali }}{% if req.needed_to %} تا {% endif %}{% endif %}{% if req.needed_to %}{{ req.needed_to|jalali }}{% endif %}</p>{% endif %}
   <p>{{ req.explanation|linebreaksbr }}</p>
   <p>متقاضی: {{ req.requester.display_name }} | {{ req.get_status_display }}{% if req.purchase %} | درخواست خرید{% endif %}</p>
   {% if show_item and req.item_id %}<p>کالای مرتبط: {{ req.item }} | مقدار بررسی: {{ req.quantity }} {{ req.item.get_unit_display }}</p>{% endif %}
@@ -35,7 +35,7 @@
 </div>
 {% endif %}
 {% for action, label, form in actions %}
-  <form class="card editor-form"{% if action == "review" %} data-review-form{% endif %} method="post">{% csrf_token %}
+  <form class="card editor-form"{% if action == "review" %} data-review-form{% endif %} method="post" enctype="multipart/form-data">{% csrf_token %}
     <h2>{{ label }}</h2>
     <input type="hidden" name="action" value="{{ action }}">
     {{ form.non_field_errors }}

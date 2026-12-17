@@ -5,7 +5,7 @@ a = Analysis(
     ['C:/Users/Motieian/Desktop/Company Storage/desktop_notifier/notifier.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('C:/Users/Motieian/Desktop/Company Storage/desktop_notifier/fonts', 'fonts')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

@@ -13,9 +13,9 @@ def navigation(request):
             links.append(("inventory:requests_approvals", "تأییدهای منتظر من"))
             links.append(("accounts:user_list", "مدیران میانی" if user.role == Role.CEO else "کاربران زیرمجموعه"))
         if user.role == Role.MIDDLE:
-            links.append(("inventory:tasks", "تسک‌ها"))
+            links.extend([("inventory:projects", "پروژه‌ها"), ("inventory:tasks", "تسک‌ها")])
         if user.role == Role.CEO:
-            links.extend([("inventory:projects", "پروژه‌ها"), ("inventory:item_search", "جست‌وجوی پیشرفته"), ("inventory:report_stock", "موجودی"),
+            links.extend([("inventory:item_search", "جست‌وجوی پیشرفته"), ("inventory:report_stock", "موجودی"),
                           ("inventory:report_movements", "گردش انبار"), ("inventory:events", "گزارش رویدادها")])
         if user.can_post_inout:
             links.append(("inventory:return_queue", "مرجوعی‌ها"))

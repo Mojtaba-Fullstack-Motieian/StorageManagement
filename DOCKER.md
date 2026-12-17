@@ -77,7 +77,7 @@ chmod +x start-server.sh stop-server.sh docker-up.sh docker-down.sh
 bash start-server.sh              # ساخت تصویر و بالا آوردن سرویس‌ها
 bash start-server.sh --no-build   # بالاآوردن بدون build مجدد تصویر
 bash stop-server.sh               # توقف؛ دادهٔ PostgreSQL باقی می‌ماند
-bash stop-server.sh --volumes     # توقف و حذف کامل دادهٔ پایگاه‌داده (pgdata)
+bash stop-server.sh --volumes     # حذف دادهٔ پایگاه‌داده و تصاویر بارگذاری‌شده
 ```
 
 در اولین اجرا، اسکریپت `.env.docker` را از نمونه با رمزهای تصادفی می‌سازد
@@ -99,7 +99,10 @@ docker compose --env-file .env.docker down
 پوشهٔ پروژه را با `scp`/`rsync` یا فشرده‌سازی منتقل کنید. نکتهٔ مهم: فایل‌های
 `.sh` باید پایان‌خط **LF** داشته باشند؛ فایل `.gitattributes` (خط `*.sh text eol=lf`)
 این را برای Git تضمین می‌کند. بعد از انتقال یک‌بار `chmod +x *.sh` بزنید.
-`.env.docker` و پوشهٔ `.git` لازم نیست منتقل شوند (هر دو بی‌ضررند).
+برای شروع با دادهٔ خالی، `.env`، `.env.docker`، `.venv`، `.pgdata`،
+`.pgdata_test` و `media` را منتقل نکنید. لوگوی شرکت در
+`static/behpajooh-logo.png` است و باید همراه فایل‌های برنامه منتقل شود.
+فایل `.env.docker` روی سرور با رمزهای جدید ساخته می‌شود؛ آن را محرمانه نگه دارید.
 
 ### دسترسی از شبکه و فایروال
 
@@ -110,11 +113,42 @@ sudo ufw allow 8011/tcp   # اگر ufw فعال است؛ پورت را با مق
 آی‌پی دستگاه را به `DJANGO_ALLOWED_HOSTS` در `.env.docker` اضافه کنید و سپس
 `bash stop-server.sh && bash start-server.sh` را اجرا کنید.
 
+برای راه‌اندازی اولیه با دادهٔ خالی، پس از ساخت `.env.docker`، مقدار زیر را با
+آی‌پی واقعی سرور جایگزین کنید و سپس سرویس‌ها را دوباره بالا بیاورید:
+
+```text
+DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.100
+```
+
+بعد از بالا آمدن سرویس‌ها، حساب اولیه و نقش مدیرعامل را ایجاد کنید. نام کاربری
+را در هر دو دستور یکسان وارد کنید؛ گذرواژه هنگام ساخت حساب پرسیده می‌شود:
+
+```bash
+docker compose --env-file .env.docker exec web python manage.py createsuperuser
+docker compose --env-file .env.docker exec web python manage.py warehouse_roles --user admin --role ceo --reason "initial setup"
+```
+
+در دستور دوم به جای `admin` نام کاربری ساخته‌شده را بنویسید. برای عملیات انبار،
+ابتدا از صفحهٔ `/admin/` یک کاربر جداگانه بسازید و سپس نقش انباردار را به او بدهید:
+
+```bash
+docker compose --env-file .env.docker exec web python manage.py warehouse_roles --user storekeeper --role storekeeper --reason "initial setup"
+```
+
+در این دستور به جای `storekeeper` نام کاربری واقعی انباردار را بنویسید. شماره
+پورت فقط باید در شبکهٔ شرکت قابل دسترسی باشد. دسترسی از اینترنت نیازمند پیکربندی
+جداگانهٔ HTTPS است.
+
 ### پشتیبان‌گیری روی اوبونتو
 
 ```bash
 docker compose --env-file .env.docker exec -T db pg_dump -U wms warehouse > backup.sql
+docker compose --env-file .env.docker exec -T web tar -C /app/media -czf - . > media-backup.tar.gz
 ```
+
+هر دو فایل را در جایی خارج از سرور نگه دارید؛ پشتیبان پایگاه‌داده به‌تنهایی شامل
+تصاویر کالا نیست. اگر نام کاربر یا پایگاه‌داده را تغییر داده‌اید، مقادیر دستور
+`pg_dump` را با تنظیمات خود جایگزین کنید.
 
 ## تنظیمات `.env.docker`
 

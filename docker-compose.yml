@@ -25,6 +25,8 @@ services:
     env_file: .env.docker
     environment:
       DATABASE_URL: "postgresql://${POSTGRES_USER:-wms}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-warehouse}"
+    volumes:
+      - media:/app/media
     ports:
       - "${WEB_PORT:-8011}:8011"
     depends_on:
@@ -45,3 +47,4 @@ services:
 
 volumes:
   pgdata:
+  media:

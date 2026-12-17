@@ -11,4 +11,9 @@ $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $executable
 $shortcut.WorkingDirectory = $destination
 $shortcut.Save()
+$desktopPath = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Warehouse Notifier.lnk'
+$desktopShortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($desktopPath)
+$desktopShortcut.TargetPath = $executable
+$desktopShortcut.WorkingDirectory = $destination
+$desktopShortcut.Save()
 Start-Process -FilePath $executable

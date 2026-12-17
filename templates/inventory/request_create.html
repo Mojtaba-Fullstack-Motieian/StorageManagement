@@ -4,7 +4,7 @@
 {% block container_class %}request-create{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.css' %}">{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>درخواست کالا از انبار</h1><div class="subtitle">اطلاعات کالا و بازه زمانی مورد نیاز را وارد کنید.</div></div></div>
+<div class="page-head"><div><h1>درخواست کالا از انبار</h1><div class="subtitle">اطلاعات کالا و تاریخ مورد نیاز را وارد کنید.</div></div></div>
 <form class="card request-create-form" method="post">
   {% csrf_token %}{{ lines.management_form }}{{ lines.non_form_errors }}
   <div id="request-lines">{% for line in lines %}{% include "inventory/request_line_fields.html" %}{% endfor %}</div>
@@ -14,7 +14,7 @@
     {{ form.non_field_errors }}
     <div class="request-fields-grid">
       {% for field in form %}
-        <div{% if field.name == 'explanation' %} class="request-field-full"{% endif %}>{% include "partials/_field.html" with field=field %}</div>
+        <div>{% include "partials/_field.html" with field=field %}</div>
       {% endfor %}
     </div>
   </div>

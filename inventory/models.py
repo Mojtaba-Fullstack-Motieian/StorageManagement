@@ -89,7 +89,7 @@ class RequestCase(models.Model):
 
 class RequestPurpose(models.TextChoices):
     LOAN = "loan", "امانت"
-    PROJECT = "project", "نصب در پروژه"
+    PROJECT = "project", "پروژه"
 
 
 class GoodsRequest(models.Model):
@@ -121,6 +121,9 @@ class GoodsRequest(models.Model):
     )
     shortfall_quantity = models.DecimalField(
         "مقدار ناموجود (پیشنهاد خرید)", max_digits=14, decimal_places=3, default=Decimal("0")
+    )
+    purchase_receipt_image = models.FileField(
+        "تصویر رسید خرید", upload_to="purchase_receipts/%Y/%m/", null=True, blank=True
     )
 
     class Meta:

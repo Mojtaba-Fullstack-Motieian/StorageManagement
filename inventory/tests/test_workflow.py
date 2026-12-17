@@ -35,7 +35,6 @@ def request_payload(names, project_id, task_id):
     for index, name in enumerate(names):
         data.update({f"lines-{index}-description": name, f"lines-{index}-requested_quantity": "2",
                      f"lines-{index}-requested_unit": "عدد", f"lines-{index}-purpose": "loan",
-                     f"lines-{index}-needed_from": "1405/09/29",
                      f"lines-{index}-needed_to": "1405/10/05"})
     return data
 
@@ -121,11 +120,11 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         item.approval_policy = ApprovalPolicy.BOTH
         item.save()
         receipt = new_document(DocumentType.RECEIPT, self.keeper)
-        add_serial_in_line(receipt, item, ["SERIAL-100", "SERIAL-200"])
+        add_serial_in_line(receipt, item, ["SERIAL-100", "SERIAL-200", "SERIAL-300"])
         post_document(receipt.pk, self.keeper)
         case = RequestCase.objects.create(requester=self.employee)
         req = GoodsRequest.objects.create(case=case, requester=self.employee, description="موتور درخواستی",
-                                          requested_quantity=2, quantity=2)
+                                          requested_quantity=3, quantity=3)
         process(req.pk, self.keeper, "match", {"item": item})
         req.refresh_from_db()
         self.decide(req, self.middle)
@@ -136,17 +135,22 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertContains(before, "موتور تک‌قطعه‌ای")
         self.assertContains(before, "پس از تحویل ثبت می‌شود")
         self.assertNotContains(before, "SERIAL-100")
+        self.assertNotContains(before, "تحویل‌شده:")
         self.client.force_login(self.keeper)
         form_page = self.client.get(reverse("inventory:request_line", args=[req.pk]))
         self.assertContains(form_page, "SERIAL-100")
         self.assertContains(form_page, 'type="checkbox"')
         process(req.pk, self.keeper, "deliver", {"units": list(item.units.order_by("pk"))})
+        GoodsRequest.objects.filter(pk=req.pk).update(quantity=9)
         for actor in (self.employee, self.middle, self.ceo, self.keeper):
             self.client.force_login(actor)
             printed = self.client.get(print_url)
             self.assertContains(printed, "موتور تک‌قطعه‌ای")
             self.assertContains(printed, "SERIAL-100")
             self.assertContains(printed, "SERIAL-200")
+            self.assertContains(printed, "SERIAL-300", count=1)
+            self.assertContains(printed, "فهرست کامل در پیوست")
+            self.assertContains(printed, "تحویل‌شده:</span> <strong>3</strong>")
         outsider = User.objects.create(username="other_employee", role=Role.EMPLOYEE)
         self.client.force_login(outsider)
         self.assertEqual(self.client.get(print_url).status_code, 404)
@@ -239,7 +243,9 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertEqual(req.status, State.CEO)
         self.decide(req, self.ceo)
         self.assertEqual(req.status, State.READY)
-        printed = self.client.get(reverse("inventory:request_print", args=[case.pk]))
+        print_url = reverse("inventory:request_print", args=[case.pk])
+        self.assertNotContains(self.client.get(print_url), "سابقه تبادل مشخصات")
+        printed = self.client.get(print_url, {"details": "1"})
         self.assertContains(printed, "سابقه تبادل مشخصات")
         self.assertContains(printed, "توان ۳ کیلووات")
         self.assertContains(printed, "توان ۳ کیلووات لازم است")
@@ -663,7 +669,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
             self.assertContains(limited, text)
         self.assertNotContains(limited, "مدیر نمونه")
         self.assertContains(limited, "نام داخلی محرمانه")
-        self.assertContains(limited, "شماره سریال")
+        self.assertNotContains(limited, "شماره سریال")
         self.client.force_login(self.keeper)
         printed = self.client.get(url)
         self.assertContains(printed, "نام داخلی محرمانه")
@@ -821,24 +827,35 @@ class SplitAndUnitTests(WorkflowFixtures, TestCase):
         self.assertNotContains(ceo_page, "Shelf B3")
         self.assertNotContains(ceo_page, "مکان کالا")
 
-    def test_request_needed_period_must_end_after_start_and_shows_jalali(self):
+    def test_request_uses_only_needed_to_and_preserves_older_dates(self):
         self.employee.signature_png = png()
         self.employee.save(update_fields=["signature_png"])
         self.client.force_login(self.employee)
         url = reverse("inventory:request_create")
         payload = request_payload(["پیچ"], self.project.pk, self.task.pk)
-        payload["lines-0-needed_to"] = "1405/09/01"
-        self.assertEqual(self.client.post(url, payload).status_code, 200)
+        page = self.client.get(url)
+        self.assertNotContains(page, 'name="lines-0-needed_from"')
+        self.assertContains(page, 'name="lines-0-needed_to"')
+        payload["lines-0-needed_to"] = ""
+        response = self.client.post(url, payload)
+        self.assertEqual(response.status_code, 200)
         self.assertFalse(RequestCase.objects.exists())
         payload["lines-0-needed_to"] = "1405/10/05"
         response = self.client.post(url, payload)
         self.assertEqual(response.status_code, 302)
         req = GoodsRequest.objects.get()
-        self.assertIsNotNone(req.needed_from)
-        self.assertLess(req.needed_from, req.needed_to)
-        page = self.client.get(reverse("inventory:request_detail", args=[req.case_id]))
-        self.assertContains(page, "1405/09/29")
-        self.assertContains(page, "1405/10/05")
+        self.assertIsNone(req.needed_from)
+        self.assertIsNotNone(req.needed_to)
+        for name, args in (("inventory:request_detail", [req.case_id]),
+                           ("inventory:request_line", [req.pk]),
+                           ("inventory:request_print", [req.case_id])):
+            self.assertContains(self.client.get(reverse(name, args=args)), "1405/10/05")
+        req.needed_from = req.needed_to
+        req.save(update_fields=["needed_from"])
+        for name, args in (("inventory:request_detail", [req.case_id]),
+                           ("inventory:request_line", [req.pk]),
+                           ("inventory:request_print", [req.case_id])):
+            self.assertContains(self.client.get(reverse(name, args=args)), "1405/10/05", count=2)
 
     def test_integer_unit_rejects_fractional_request_quantity(self):
         self.employee.signature_png = png()

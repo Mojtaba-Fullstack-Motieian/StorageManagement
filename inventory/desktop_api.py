@@ -45,8 +45,15 @@ def session(request):
 def notifications(request):
     if unauthorized(request):
         return JsonResponse({"error": "authentication_required"}, status=401)
-    rows = Notification.objects.filter(recipient=request.user, acknowledged_at__isnull=True).select_related("event").order_by("pk")[:100]
-    return JsonResponse({"notifications": [
+    pending = Notification.objects.filter(recipient=request.user, acknowledged_at__isnull=True)
+    rows = pending.select_related("event").order_by("pk")[:100]
+    try:
+        after_id = int(request.GET.get("after_id", 0))
+        if after_id < 0:
+            raise ValueError
+    except ValueError:
+        return JsonResponse({"error": "invalid_after_id"}, status=400)
+    return JsonResponse({"count": pending.count(), "latest_id": pending.order_by("-pk").values_list("pk", flat=True).first(), "new_count": pending.filter(pk__gt=after_id).count(), "notifications": [
         {"id": row.pk, "at": row.event.at.isoformat(), "record": row.event.record, "message": row.event.status_label}
         for row in rows
     ]})

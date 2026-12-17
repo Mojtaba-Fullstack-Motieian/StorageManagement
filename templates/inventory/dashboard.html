@@ -21,7 +21,6 @@
   {% if user.can_post_inout %}
     <hr class="divider">
     <div class="quick-actions">
-      <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'opening' %}"><span aria-hidden="true">▤</span> موجودی افتتاحیه</a>
       <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'adjustment' %}"><span aria-hidden="true">✎</span> اصلاح موجودی</a>
       <a class="btn btn-ghost" href="{% url 'inventory:item_create' %}"><span aria-hidden="true">＋</span> کالای جدید</a>
     </div>

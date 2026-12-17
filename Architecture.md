@@ -152,7 +152,7 @@
 | `DocumentLineUnit` | اتصال قلم به قطعه‌ها (ورود: `serial_number`؛ خروج: `unit`) |
 | `StockLedgerEntry` | دفتر گردش تغییرناپذیر؛ `quantity_delta` + `balance_after` |
 | `DocumentSequence` | شمارندهٔ شمارهٔ سند به تفکیک نوع (قفل ردیف) |
-| `GoodsRequest` | یک قلم درخواست؛ `status` (`RequestStatus`)؛ `revision`؛ `policy`/`policy_version`؛ `spec_text`/`requester_note`/`spec_round` (تبادل مشخصات با متقاضی)؛ `needed_from`/`needed_to` (بازه نیاز، شمسی در ورودی/نمایش)؛ `available_quantity`/`shortfall_quantity` (تفکیک تأمین از موجودی و خرید مابقی) |
+| `GoodsRequest` | یک قلم درخواست؛ `status` (`RequestStatus`)؛ `revision`؛ `policy`/`policy_version`؛ `spec_text`/`requester_note`/`spec_round` (تبادل مشخصات با متقاضی)؛ `needed_to` (تاریخ نیاز، شمسی در ورودی/نمایش) و `needed_from` برای حفظ داده‌های قدیمی؛ `available_quantity`/`shortfall_quantity` (تفکیک تأمین از موجودی و خرید مابقی) |
 | `ItemImage` | تصویر کالا؛ `item` (چند تصویر برای هر کالا)؛ `image` (فایل در `MEDIA_ROOT`)؛ `uploaded_by`؛ `created_at`؛ فقط انباردار ثبت/حذف می‌کند و فقط انباردار و مدیرعامل می‌بینند |
 | `RequestCase` | پروندهٔ درخواست چندقلمی؛ `project`/`task`/`explanation` |
 | `Project` / `Task` | پروژهٔ CEO و تسکِ مدیر میانی؛ `Task` یکتا در هر پروژه |

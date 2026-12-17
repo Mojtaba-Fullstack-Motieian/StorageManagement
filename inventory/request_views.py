@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -19,7 +19,7 @@ from base64 import b64encode
 
 from accounts.models import Role, User
 from .forms import JalaliDateField
-from .models import ApprovalPolicy, AuditEvent, Category, DocumentStatus, GoodsRequest, Item, ItemUnit, ItemUnitStatus, Notification, Project, RequestCase, RequestStatus as State, Task, Unit, unit_allows_decimal
+from .models import ApprovalPolicy, AuditEvent, Category, DocumentLine, DocumentStatus, DocumentType, GoodsRequest, Item, ItemUnit, ItemUnitStatus, Notification, Project, RequestCase, RequestStatus as State, Task, Unit, unit_allows_decimal
 from .services import PostingError
 from .workflow import active_users, audit, event, process
 
@@ -32,12 +32,11 @@ SPEC_HISTORY_KINDS = ("matched", "spec_sent", "spec_confirmed", "spec_rejected",
 class RequestForm(forms.ModelForm):
     requested_quantity = forms.DecimalField(label="مقدار درخواستی", min_value=Decimal(".001"), max_digits=14, decimal_places=3)
     requested_unit = forms.ChoiceField(label="واحد شمارش")
-    needed_from = JalaliDateField(label="نیاز از تاریخ")
     needed_to = JalaliDateField(label="نیاز تا تاریخ")
 
     class Meta:
         model = GoodsRequest
-        fields = ("description", "requested_quantity", "purpose", "requested_unit", "needed_from", "needed_to", "explanation")
+        fields = ("description", "requested_quantity", "purpose", "requested_unit", "needed_to", "explanation")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -48,9 +47,6 @@ class RequestForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
-        start, end = data.get("needed_from"), data.get("needed_to")
-        if start and end and end <= start:
-            self.add_error("needed_to", "تاریخ پایان بازه باید بعد از تاریخ شروع باشد.")
         quantity, unit_name = data.get("requested_quantity"), data.get("requested_unit")
         if (
             quantity is not None
@@ -158,7 +154,7 @@ def approvals(user):
     if user.role == Role.MIDDLE:
         return Q(middle=user, status__in=(State.PURCHASE_MIDDLE, State.MIDDLE))
     if user.role == Role.CEO:
-        return Q(ceo=user, status=State.CEO, middle__is_active=True)
+        return Q(status=State.CEO, middle__is_active=True) & ~Q(requester=user)
     raise PermissionDenied
 
 
@@ -257,6 +253,14 @@ def fields_for(req, user):
                     initial=req.policy or ApprovalPolicy.MIDDLE,
                 )
             actions["refer"] = ("ارجاع مجدد به تأییدکننده", refer_fields)
+        if status == State.PURCHASED and req.purchase:
+            actions["upload_purchase_receipt"] = ("ثبت تصویر رسید خرید", {
+                "purchase_receipt_image": forms.FileField(
+                    label="تصویر رسید خرید (PNG / JPG / PDF)",
+                    required=True,
+                    widget=forms.ClearableFileInput(attrs={"accept": "image/*,.pdf"}),
+                )
+            })
     if status == State.SPEC_REVIEW and user.pk == req.requester_id:
         actions["confirm_spec"] = ("تأیید مشخصات ارسال‌شده توسط انبار", {})
         actions["reject_spec"] = (
@@ -278,7 +282,7 @@ def fields_for(req, user):
             )},
         )
     if ((user.role == Role.MIDDLE and req.status == State.MIDDLE and req.middle_id == user.pk) or
-            (user.role == Role.CEO and req.status == State.CEO and req.ceo_id == user.pk and req.middle_id and req.middle.is_active)):
+            (user.role == Role.CEO and req.status == State.CEO and req.requester_id != user.pk and req.middle_id and req.middle.is_active)):
         actions["approve"] = ("تأیید", {"revision": forms.IntegerField(widget=forms.HiddenInput, initial=req.revision)})
         actions["reject"] = ("رد", {"revision": forms.IntegerField(widget=forms.HiddenInput, initial=req.revision), "reason": required_reason()})
     if user.role == Role.MIDDLE and req.status == State.PURCHASE_MIDDLE and req.middle_id == user.pk:
@@ -332,8 +336,9 @@ def detail(request, pk):
     actions = []
     for key, (label, fields) in allowed.items():
         bound_data = request.POST if request.method == "POST" and action == key else None
-        form = (ReviewForm(bound_data, req=req, auto_id=f"id_{key}_%s") if key == "review"
-                else forms.Form(bound_data, auto_id=f"id_{key}_%s"))
+        bound_files = request.FILES if request.method == "POST" and action == key else None
+        form = (ReviewForm(bound_data, bound_files, req=req, auto_id=f"id_{key}_%s") if key == "review"
+                else forms.Form(bound_data, bound_files, auto_id=f"id_{key}_%s"))
         form.fields.update(fields)
         if form.is_bound and form.is_valid():
             try:
@@ -440,7 +445,24 @@ def signature_slots(rows, internal=False):
 def print_case(request, pk):
     case = get_object_or_404(case_scope(request.user), pk=pk)
     context = context_for_case(case, request.user)
-    context.update(slots=signature_slots(context["rows"], context["internal"]), company=getattr(settings, "WAREHOUSE_COMPANY_NAME", "شرکت"))
+    rows = context["rows"]
+    deliveries = {
+        (line["document__goods_request_id"], line["item_id"]): line
+        for line in DocumentLine.objects.filter(
+            document__goods_request__in=[row.pk for row in rows if row.status == State.DELIVERED],
+            document__status=DocumentStatus.POSTED, document__doc_type=DocumentType.ISSUE,
+        ).order_by().values("document__goods_request_id", "item_id", "document__number", "document__date")
+        .annotate(delivered_quantity=Sum("quantity"))
+    }
+    for row in rows:
+        row.print_delivery = deliveries.get((row.pk, row.item_id))
+    context.update(
+        slots=signature_slots(rows, context["internal"]),
+        company=getattr(settings, "WAREHOUSE_COMPANY_NAME", "شرکت"),
+        prepared_at=timezone.now(),
+        detailed=request.GET.get("details") == "1",
+        serial_appendix=[row for row in rows if len(row.serials) > 2],
+    )
     return render(request, "inventory/request_print.html", context)
 
 
@@ -480,7 +502,7 @@ class ProjectForm(forms.ModelForm):
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def projects(request, pk=None):
-    if request.user.role != Role.CEO:
+    if request.user.role != Role.MIDDLE:
         raise PermissionDenied
     project = get_object_or_404(Project.objects.select_for_update(), pk=pk) if pk else None
     before = {"code": project.code, "name": project.name, "active": project.is_active} if project else None

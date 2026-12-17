@@ -16,6 +16,7 @@ COPY . .
 
 RUN python manage.py collectstatic --noinput \
     && useradd --create-home --uid 10001 app \
+    && mkdir -p /app/media \
     && chmod +x docker/entrypoint.sh \
     && chown -R app:app /app
 

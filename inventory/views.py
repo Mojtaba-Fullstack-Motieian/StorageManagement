@@ -74,7 +74,7 @@ def _paginate(request, queryset, per_page=PAGE_SIZE):
 
 @login_required
 def dashboard(request):
-    if request.user.can_post_inout or request.user.is_manager_role:
+    if request.user.can_post_inout:
         return stock_dashboard(request)
     if request.user.can_manage_users or request.user.role == "employee":
         return redirect("inventory:requests_mine")

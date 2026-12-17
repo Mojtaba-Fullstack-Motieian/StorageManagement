@@ -12,7 +12,7 @@ usage() {
 Usage: bash docker-down.sh [options]
 
 Options:
-  --volumes, -v   Also delete the PostgreSQL data volume (pgdata)
+  --volumes, -v   Also delete PostgreSQL data and uploaded images
   -h, --help      Show this help
 EOF
 }
@@ -39,7 +39,7 @@ log "Stopping Docker services..."
 docker compose --env-file .env.docker down $remove_volumes
 
 if [ -n "$remove_volumes" ]; then
-    log "Containers and the PostgreSQL data volume were removed."
+    log "Containers, PostgreSQL data, and uploaded images were removed."
 else
-    log "Containers stopped. PostgreSQL data stayed in the pgdata volume."
+    log "Containers stopped. PostgreSQL data and uploaded images were preserved."
 fi
