@@ -7,6 +7,7 @@ from accounts.models import Role, User
 from inventory import services
 from inventory.models import (
     ApprovalPolicy,
+    Category,
     GoodsRequest,
     RequestStatus,
     Document,
@@ -15,6 +16,7 @@ from inventory.models import (
     DocumentType,
     Item,
     ItemBalance,
+    ItemClass,
     LineDirection,
     TrackingMode,
     UnitOfMeasure,
@@ -40,27 +42,38 @@ def make_viewer(username="viewer"):
     return make_user(username, Role.VIEWER)
 
 
-def make_bulk_item(code="BULK-1", min_stock="5", name="کالای تعدادی"):
+def make_bulk_item(code="BULK-1", name="کالای تعدادی"):
     item = Item.objects.create(
         name=name,
         internal_code=code,
         unit=UnitOfMeasure.PIECE,
-        min_stock=Decimal(min_stock),
         tracking_mode=TrackingMode.BULK,
     )
     ItemBalance.objects.create(item=item)
     return item
 
 
-def make_serial_item(code="SER-1", min_stock="1", name="کالای تک‌قطعه‌ای"):
+def make_serial_item(code="SER-1", name="کالای تک‌قطعه‌ای"):
     item = Item.objects.create(
         name=name,
         internal_code=code,
         unit=UnitOfMeasure.PIECE,
-        min_stock=Decimal(min_stock),
         tracking_mode=TrackingMode.SERIAL,
     )
     ItemBalance.objects.create(item=item)
+    return item
+
+
+def make_category(name="دسته نمونه"):
+    return Category.objects.create(name=name)
+
+
+def make_specialized_item(code="SPEC-1", name="کالای تخصصی", specifications="مشخصات کامل کالای تخصصی"):
+    item = make_bulk_item(code=code, name=name)
+    item.item_class = ItemClass.SPECIALIZED
+    item.manufacturer_model_code = f"MODEL-{code}"
+    item.specifications = specifications
+    item.save()
     return item
 
 

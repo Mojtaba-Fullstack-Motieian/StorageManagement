@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% load wms_extras %}
 {% block title %}داشبورد انبار{% endblock %}
+{% block container_class %}dashboard{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -9,71 +10,38 @@
   </div>
 </div>
 
-<div class="card">
+<div class="card dashboard-actions">
   <div class="quick-actions">
     {% if user.can_post_inout %}
-    <a class="btn btn-success btn-lg" href="{% url 'inventory:document_create' 'receipt' %}">＋ ثبت ورود</a>
-    <a class="btn btn-primary btn-lg" href="{% url 'inventory:requests_ready' %}">－ ثبت خروج</a>
+    <a class="btn btn-success btn-lg" href="{% url 'inventory:document_create' 'receipt' %}"><span aria-hidden="true">＋</span> ثبت ورود</a>
+    <a class="btn btn-primary btn-lg" href="{% url 'inventory:requests_ready' %}"><span aria-hidden="true">−</span> ثبت خروج</a>
     {% endif %}
-    <a class="btn btn-lg" href="{% url 'inventory:item_list' %}">مشاهده موجودی</a>
+    <a class="btn btn-lg dashboard-stock-button" href="{% url 'inventory:item_list' %}"><span aria-hidden="true">☷</span> مشاهده موجودی</a>
   </div>
   {% if user.can_post_inout %}
     <hr class="divider">
     <div class="quick-actions">
-      <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'opening' %}">موجودی افتتاحیه</a>
-      <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'adjustment' %}">اصلاح موجودی</a>
-      <a class="btn btn-ghost" href="{% url 'inventory:item_create' %}">کالای جدید</a>
+      <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'adjustment' %}"><span aria-hidden="true">✎</span> اصلاح موجودی</a>
+      <a class="btn btn-ghost" href="{% url 'inventory:item_create' %}"><span aria-hidden="true">＋</span> کالای جدید</a>
     </div>
   {% endif %}
 </div>
 
-<div class="grid grid-4 stats">
+<div class="grid grid-3 stats">
   <div class="stat">
+    <span class="stat-icon stat-icon-items" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8"/></svg></span>
     <div class="stat-value">{{ item_total }}</div>
     <div class="stat-label">کالای فعال</div>
   </div>
   <div class="stat">
+    <span class="stat-icon stat-icon-serial" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/></svg></span>
     <div class="stat-value">{{ serial_total }}</div>
     <div class="stat-label">کالای رهگیری تک‌قطعه‌ای</div>
   </div>
   <div class="stat">
+    <span class="stat-icon stat-icon-draft" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M3 5v6l9 9 8-8-9-9H5a2 2 0 0 0-2 2z"/><circle cx="7.5" cy="7.5" r="1"/></svg></span>
     <div class="stat-value">{{ draft_count }}</div>
     <div class="stat-label">سند پیش‌نویس</div>
-  </div>
-  <div class="stat">
-    <div class="stat-value">{{ low_stock_items|length }}</div>
-    <div class="stat-label">قلم کم‌موجود</div>
-  </div>
-</div>
-
-<div class="card">
-  <div class="card-head">
-    <h2>اقلام کم‌موجود و زیر حداقل</h2>
-    <a class="btn btn-sm btn-ghost" href="{% url 'inventory:item_list' %}?low=1">فهرست کامل</a>
-  </div>
-  <div class="table-wrap">
-    <table class="data">
-      <thead>
-        <tr><th>کالا</th><th>کد داخلی</th><th class="num">موجودی</th><th class="num">حداقل موجودی</th><th>وضعیت</th><th>رهگیری</th></tr>
-      </thead>
-      <tbody>
-        {% for item in low_stock_items %}
-          <tr>
-            <td><a href="{% url 'inventory:item_detail' item.pk %}">{{ item.name }}</a></td>
-            <td>{{ item.internal_code }}</td>
-            <td class="num">{{ item.stock|qty }} {{ item.get_unit_display }}</td>
-            <td class="num">{{ item.min_stock|qty }}</td>
-            <td><span class="badge badge-low">کم‌موجود</span></td>
-            <td>
-              {% if item.is_serial_tracked %}<span class="badge badge-serial">تک‌قطعه‌ای</span>
-              {% else %}<span class="badge badge-muted">تعدادی</span>{% endif %}
-            </td>
-          </tr>
-        {% empty %}
-          <tr><td colspan="6" class="table-empty">هیچ کالایی زیر حداقل موجودی نیست.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
   </div>
 </div>
 

@@ -4,5 +4,9 @@ __pycache__/
 .pgdata/
 .pgdata_test/
 staticfiles/
+media/
 *.log
 .env
+.env.docker
+/desktop_notifier/build/
+/desktop_notifier/dist/

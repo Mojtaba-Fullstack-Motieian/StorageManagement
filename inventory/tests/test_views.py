@@ -19,13 +19,13 @@ from . import factories as f
 class DashboardAndListTests(TestCase):
     def setUp(self):
         self.keeper = f.make_storekeeper()
-        self.item = f.make_bulk_item(name="پیچ آزمایشی", code="HW-9", min_stock="10")
+        self.item = f.make_bulk_item(name="پیچ آزمایشی", code="HW-9")
         self.item.manufacturer_model_code = "DIN933"
         self.item.save()
         f.stock_up(self.item, 5, self.keeper)
         self.client.force_login(self.keeper)
 
-    def test_dashboard_shows_quick_actions_and_low_stock(self):
+    def test_dashboard_shows_quick_actions_without_minimum_stock(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         content = response.content.decode()
@@ -33,7 +33,7 @@ class DashboardAndListTests(TestCase):
         self.assertIn("ثبت خروج", content)
         self.assertIn("مشاهده موجودی", content)
         self.assertIn("پیچ آزمایشی", content)
-        self.assertIn("کم‌موجود", content)
+        self.assertNotIn("کم‌موجود", content)
 
     def test_item_search_by_name_code_and_model(self):
         for query in ("پیچ", "HW-9", "DIN933"):
@@ -41,13 +41,12 @@ class DashboardAndListTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn("پیچ آزمایشی", response.content.decode(), msg=query)
 
-    def test_low_stock_filter(self):
-        response = self.client.get("/items/", {"low": "1"})
-        self.assertIn("پیچ آزمایشی", response.content.decode())
-
-        f.stock_up(self.item, 100, self.keeper)
-        response = self.client.get("/items/", {"low": "1"})
-        self.assertNotIn("پیچ آزمایشی", response.content.decode())
+    def test_item_pages_do_not_show_minimum_stock(self):
+        for url in ("/items/", f"/items/{self.item.pk}/", "/items/new/", "/reports/stock/"):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, "حداقل موجودی")
+            self.assertNotContains(response, "کم‌موجود")
 
     def test_item_detail_shows_ledger(self):
         response = self.client.get(f"/items/{self.item.pk}/")

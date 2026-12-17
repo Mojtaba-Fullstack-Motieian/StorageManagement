@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% load static wms_extras %}
+{% block title %}جست‌وجوی پیشرفته کالا{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.css' %}">{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>جست‌وجوی پیشرفته کالا</h1><p class="subtitle">نام، کد فنی یا کد سازنده را جست‌وجو کنید و در صورت نیاز فیلترها را با هم ترکیب کنید.</p></div><a class="btn btn-ghost" href="{% url 'inventory:item_list' %}">فهرست کالاها</a></div>
+<form method="get" class="card editor-form item-search-form">
+  {{ form.non_field_errors }}
+  <div class="item-search-main">{% include "partials/_field.html" with field=form.q %}<div class="item-search-actions"><button type="submit" class="btn btn-primary">جست‌وجو</button><a href="{% url 'inventory:item_search' %}" class="btn">پاک کردن فیلترها</a></div></div>
+  <p class="help-text">برای محدود کردن نتایج، هر تعداد از فیلترهای زیر را انتخاب کنید. فهرست شامل کالاهای فعال و غیرفعال است.</p>
+  {% for title, fields, expanded in groups %}
+    <details class="item-search-group"{% if expanded %} open{% endif %}>
+      <summary>{{ title }}</summary>
+      <div class="editor-fields">
+        {% for field in fields %}
+          {% if field.name == "category" %}
+            <div data-search-category>
+              <div id="search-category" data-category-levels class="category-levels"></div>
+              <div data-category-fallback>{% include "partials/_field.html" with field=field %}</div>
+              {% for error in field.errors %}<span data-category-error hidden class="error-text">{{ error }}</span>{% endfor %}
+            </div>
+          {% else %}
+            {% include "partials/_field.html" with field=field %}
+          {% endif %}
+        {% endfor %}
+      </div>
+    </details>
+  {% endfor %}
+  <button type="submit" class="btn btn-primary">اعمال فیلترها</button>
+</form>
+<div class="card item-search-results">
+  <div class="card-head"><h2>نتایج جست‌وجو</h2><span class="muted">{{ page_obj.paginator.count }} کالا</span></div>
+  <div class="table-wrap"><table class="data"><thead><tr><th>کالا</th><th>کد فنی</th><th>کد سازنده</th><th>دسته‌بندی</th><th>مکان</th><th>موجودی</th><th>رهگیری</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+    <tbody>{% for item in page_obj %}<tr>
+      <td><a href="{% url 'inventory:item_detail' item.pk %}">{{ item.name }}</a></td><td>{{ item.internal_code }}</td><td>{{ item.manufacturer_model_code|default:"—" }}</td>
+      <td>{{ item.category.name|default:"—" }}</td><td>{{ item.location|default:"—" }}</td><td class="nowrap">{{ item.stock_qty|qty }} {{ item.search_unit_name }}</td>
+      <td>{{ item.get_tracking_mode_display }}</td><td>{% if item.is_active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge badge-muted">غیرفعال</span>{% endif %}</td>
+      <td>{% if user.can_post_inout %}<a href="{% url 'inventory:item_edit' item.pk %}">ویرایش</a>{% else %}<a href="{% url 'inventory:item_detail' item.pk %}">مشاهده</a>{% endif %}</td>
+    </tr>{% empty %}<tr><td colspan="9" class="table-empty">{% if form.errors %}فیلترهای نامعتبر را اصلاح کنید.{% else %}کالایی با این مشخصات پیدا نشد.{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% include "partials/_pagination.html" with page_obj=page_obj querystring=querystring %}
+</div>
+{{ search_categories|json_script:"search-categories" }}
+{% endblock %}
+{% block extra_scripts %}<script src="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.js' %}"></script><script src="{% static 'js/form_dates.js' %}"></script><script src="{% static 'js/category_picker.js' %}?v=2"></script>{% endblock %}

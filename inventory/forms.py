@@ -11,17 +11,22 @@ from django.forms import formset_factory, inlineformset_factory
 
 from .jalali import format_jalali, normalize_number, parse_jalali
 from .models import (
+    Category,
     Document,
     DocumentLine,
     DocumentLineUnit,
     DocumentStatus,
     DocumentType,
     Item,
+    ItemClass,
+    ItemCondition,
     ItemUnit,
     ItemUnitStatus,
     LineDirection,
     TrackingMode,
+    Unit,
     UnitOfMeasure,
+    unit_allows_decimal,
 )
 
 
@@ -79,36 +84,56 @@ def _apply_css(form) -> None:
 class ItemForm(forms.ModelForm):
     consumable = forms.TypedChoiceField(label="مصرفی است؟", choices=[("", "انتخاب کنید"), ("1", "بله"), ("0", "خیر")], coerce=lambda value: value in ("1", True))
     project_related = forms.TypedChoiceField(label="مرتبط با پروژه است؟", choices=[("", "انتخاب کنید"), ("1", "بله"), ("0", "خیر")], coerce=lambda value: value in ("1", True))
+    unit = forms.ChoiceField(label="واحد شمارش")
 
     class Meta:
         model = Item
         fields = [
             "name",
+            "category",
+            "item_class",
+            "condition",
+            "is_loan",
+            "loan_source",
             "consumable",
             "project_related",
             "project",
             "approval_policy",
             "internal_code",
             "manufacturer_model_code",
+            "location",
+            "specifications",
             "unit",
-            "min_stock",
             "tracking_mode",
             "is_active",
             "note",
         ]
         labels = {
             "name": "نام کالا",
-            "internal_code": "کد داخلی (یکتا)",
-            "manufacturer_model_code": "کد مدل سازنده (اختیاری)",
+            "category": "دسته‌بندی کالا",
+            "item_class": "دسته کالا (تخصصی/عمومی)",
+            "condition": "وضعیت کالا (نو/دست دوم)",
+            "is_loan": "کالا امانتی است؟",
+            "loan_source": "امانت از کجا",
+            "internal_code": "کد فنی (یکتا، ورود انباردار)",
+            "manufacturer_model_code": "کد مدل سازنده",
+            "location": "مکان کالا",
+            "specifications": "مشخصات کامل کالا",
             "unit": "واحد شمارش",
-            "min_stock": "حداقل موجودی",
             "tracking_mode": "حالت رهگیری",
             "is_active": "فعال",
             "note": "توضیحات",
         }
         help_texts = {
+            "location": "مکان نگهداری کالا در انبار؛ متن فارسی یا انگلیسی، با یا بدون عدد (فقط انباردار می‌بیند).",
+            "is_loan": "اگر کالا امانتی است، تیک بزنید و منبع امانت را بنویسید؛ این اطلاعات برای متقاضی و تأییدکنندگان نمایش داده می‌شود.",
+            "loan_source": "نام شخص یا سازمانی که کالا از آن امانت گرفته شده است.",
+            "specifications": (
+                "برای کالای تخصصی الزامی است؛ بدون محدودیت طول. این متن هنگام درخواست "
+                "برای تأیید به متقاضی ارسال می‌شود."
+            ),
             "manufacturer_model_code": (
-                "کد مدل، مدل محصول را مشخص می‌کند و ممکن است روی چند قطعه یکسان تکرار شود. "
+                "برای کالای تخصصی الزامی است. کد مدل ممکن است روی چند قطعه یکسان تکرار شود. "
                 "این فیلد با شماره سریال یکتای هر قطعه تفاوت دارد."
             ),
             "tracking_mode": (
@@ -122,16 +147,26 @@ class ItemForm(forms.ModelForm):
         from django.db.models import Q
         from .models import Project
         super().__init__(*args, **kwargs)
+        unit_choices = [(unit.code, unit.name) for unit in Unit.objects.filter(is_active=True)]
+        if self.instance.pk and self.instance.unit and self.instance.unit not in {code for code, _ in unit_choices}:
+            unit_choices.append((self.instance.unit, self.instance.get_unit_display()))
+        self.fields["unit"].choices = unit_choices
+        self.fields["unit"].initial = self.instance.unit or UnitOfMeasure.PIECE
+        self.fields["condition"].required = False
         self.fields["approval_policy"].required = True
-        self.fields["min_stock"].required = False
+        self.fields["category"].required = True
+        self.fields["item_class"].required = True
+        self.fields["category"].queryset = Category.objects.filter(
+            Q(is_active=True) | Q(pk=self.instance.category_id)
+        )
+        self.fields["category"].empty_label = "— انتخاب دسته —"
         self.fields["project"].queryset = Project.objects.filter(Q(is_active=True) | Q(pk=self.instance.project_id))
         for field in ("consumable", "project_related"):
             value = getattr(self.instance, field)
             self.initial[field] = "" if value is None else str(int(value))
 
         _apply_css(self)
-        self.fields["min_stock"].widget.attrs["step"] = "0.001"
-        self.fields["min_stock"].widget.attrs["min"] = "0"
+        self.fields["specifications"].widget.attrs["rows"] = 5
         if self.instance.pk and self.instance.has_posted_movements():
             self.fields["tracking_mode"].disabled = True
             self.fields["tracking_mode"].help_text = (
@@ -142,22 +177,26 @@ class ItemForm(forms.ModelForm):
     def clean_internal_code(self):
         code = (self.cleaned_data["internal_code"] or "").strip()
         if not code:
-            raise ValidationError("کد داخلی الزامی است.")
+            raise ValidationError("کد فنی الزامی است.")
         queryset = Item.objects.filter(internal_code__iexact=code)
         if self.instance.pk:
             queryset = queryset.exclude(pk=self.instance.pk)
         if queryset.exists():
-            raise ValidationError("کالای دیگری با همین کد داخلی ثبت شده است.")
+            raise ValidationError("کالای دیگری با همین کد فنی ثبت شده است.")
         return code
-
-    def clean_min_stock(self):
-        value = self.cleaned_data.get("min_stock")
-        if value is not None and value < 0:
-            raise ValidationError("حداقل موجودی نمی‌تواند منفی باشد.")
-        return value or Decimal("0")
 
     def clean(self):
         cleaned = super().clean()
+        if not cleaned.get("condition"):
+            cleaned["condition"] = ItemCondition.NEW
+        loan_source = (cleaned.get("loan_source") or "").strip()
+        if cleaned.get("is_loan"):
+            if not loan_source:
+                self.add_error("loan_source", "اگر کالا امانتی است، منبع امانت را وارد کنید.")
+            else:
+                cleaned["loan_source"] = loan_source
+        else:
+            cleaned["loan_source"] = ""
         if cleaned.get("project_related") is False:
             cleaned["project"] = None
         elif cleaned.get("project_related") and not cleaned.get("project"):
@@ -179,7 +218,71 @@ class ItemForm(forms.ModelForm):
                 "tracking_mode",
                 "پس از اولین گردش قطعی، تغییر حالت رهگیری مجاز نیست.",
             )
+        if cleaned.get("item_class") == ItemClass.SPECIALIZED and not (cleaned.get("specifications") or "").strip():
+            self.add_error(
+                "specifications",
+                "برای کالای تخصصی، نوشتن مشخصات کامل کالا الزامی است.",
+            )
         return cleaned
+
+
+class CategoryForm(forms.ModelForm):
+    class Meta:
+        model = Category
+        fields = ("name", "parent", "is_active")
+        labels = {"name": "نام دسته", "is_active": "فعال"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_css(self)
+
+        self.fields["parent"].empty_label = "بدون والد (دستهٔ اصلی)"
+        categories = list(Category.objects.values("id", "parent_id", "name"))
+        excluded = {self.instance.pk} if self.instance.pk else set()
+        children = {}
+        for category in categories:
+            children.setdefault(category["parent_id"], []).append(category["id"])
+        pending = list(excluded)
+        while pending:
+            for child in children.get(pending.pop(), ()):
+                if child not in excluded:
+                    excluded.add(child)
+                    pending.append(child)
+        self.category_tree = [category for category in categories if category["id"] not in excluded]
+        self.fields["parent"].queryset = Category.objects.exclude(pk__in=excluded)
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise ValidationError("نام دسته الزامی است.")
+        duplicate = Category.objects.filter(name__iexact=name)
+        if self.instance.pk:
+            duplicate = duplicate.exclude(pk=self.instance.pk)
+        if duplicate.exists():
+            raise ValidationError("دسته‌ای با همین نام ثبت شده است.")
+        return name
+
+
+class UnitForm(forms.ModelForm):
+    class Meta:
+        model = Unit
+        fields = ("name", "is_active", "allow_decimal")
+        labels = {"name": "نام واحد", "is_active": "فعال", "allow_decimal": "اجازهٔ مقدار اعشاری"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_css(self)
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise ValidationError("نام واحد الزامی است.")
+        duplicate = Unit.objects.filter(name__iexact=name)
+        if self.instance.pk:
+            duplicate = duplicate.exclude(pk=self.instance.pk)
+        if duplicate.exists():
+            raise ValidationError("واحدی با همین نام ثبت شده است.")
+        return name
 
 
 class DocumentHeaderForm(forms.ModelForm):
@@ -405,6 +508,11 @@ class DocumentLineForm(forms.ModelForm):
         quantity = cleaned.get("quantity")
         if quantity is None or quantity <= 0:
             self.add_error("quantity", "مقدار باید بزرگ‌تر از صفر باشد.")
+        elif not unit_allows_decimal(code=item.unit) and quantity != quantity.to_integral_value():
+            self.add_error(
+                "quantity",
+                f"مقدار برای واحد «{item.get_unit_display()}» باید عدد صحیح باشد.",
+            )
         return cleaned
 
     def has_unit_data(self) -> bool:

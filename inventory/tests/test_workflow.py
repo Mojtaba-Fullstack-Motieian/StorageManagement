@@ -1,5 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+import shutil
+import tempfile
 from threading import Barrier
 from struct import pack
 from zlib import compress, crc32
@@ -7,15 +9,15 @@ from zlib import compress, crc32
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import close_old_connections, connection
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import Role, User
-from inventory.models import ApprovalPolicy, AuditEvent, Document, DocumentType, GoodsRequest, Item, Notification, Project, RequestCase, RequestStatus as State, Task
+from inventory.models import ApprovalPolicy, AuditEvent, Category, Document, DocumentType, GoodsRequest, Item, ItemClass, ItemImage, Notification, Project, RequestCase, RequestStatus as State, Task, Unit
 from inventory.services import PostingError, post_document
 from inventory.workflow import process
-from .factories import add_serial_in_line, make_bulk_item, make_serial_item, new_document, stock_up
+from .factories import add_serial_in_line, make_bulk_item, make_category, make_serial_item, make_specialized_item, new_document, stock_up
 
 
 def png(pixel=b"\x00\x00\x00\xff"):
@@ -32,7 +34,8 @@ def request_payload(names, project_id, task_id):
     }
     for index, name in enumerate(names):
         data.update({f"lines-{index}-description": name, f"lines-{index}-requested_quantity": "2",
-                     f"lines-{index}-requested_unit": "عدد", f"lines-{index}-needed_on": "2026-12-20"})
+                     f"lines-{index}-requested_unit": "عدد", f"lines-{index}-purpose": "loan",
+                     f"lines-{index}-needed_to": "1405/10/05"})
     return data
 
 
@@ -44,10 +47,12 @@ class WorkflowFixtures:
         self.employee = User.objects.create(username="employee", role=Role.EMPLOYEE, supervisor=self.middle)
         self.project = Project.objects.create(code="PRJ-1", name="پروژه نمونه", created_by=self.ceo)
         self.task = Task.objects.create(project=self.project, name="تسک نمونه", created_by=self.middle)
+        self.category = make_category()
         self.item = make_bulk_item()
         self.item.consumable = False
         self.item.project_related = False
         self.item.approval_policy = ApprovalPolicy.NONE
+        self.item.category = self.category
         self.item.save()
 
     def new(self, policy=ApprovalPolicy.NONE, purchase=False, quantity=1):
@@ -56,11 +61,18 @@ class WorkflowFixtures:
         req = GoodsRequest.objects.create(requester=self.employee, description="قطعه", requested_quantity=quantity, quantity=quantity)
         if purchase:
             process(req.pk, self.keeper, "purchase", {"reason": "بررسی خرید", "policy": ApprovalPolicy.BOTH})
-        else:
-            process(req.pk, self.keeper, "match", {"item": self.item, "policy": ApprovalPolicy.MIDDLE if policy == ApprovalPolicy.NONE else policy})
-        req.refresh_from_db()
-        if policy == ApprovalPolicy.NONE and not purchase:
+            req.refresh_from_db()
             self.decide(req, self.middle)
+            req.refresh_from_db()
+            process(req.pk, self.keeper, "send_spec", {"spec_text": "مشخصات پیشنهادی خرید"})
+            req.refresh_from_db()
+            process(req.pk, self.employee, "confirm_spec", {})
+            req.refresh_from_db()
+            process(req.pk, self.keeper, "send_approvals", {"policy": ApprovalPolicy.BOTH})
+            req.refresh_from_db()
+        else:
+            process(req.pk, self.keeper, "match", {"item": self.item})
+        req.refresh_from_db()
         return req
 
     def decide(self, req, actor):
@@ -105,15 +117,15 @@ class WorkflowTests(WorkflowFixtures, TestCase):
             actor.save(update_fields=["signature_png"])
         item = make_serial_item(name="موتور تک‌قطعه‌ای")
         item.consumable = item.project_related = False
-        item.approval_policy = ApprovalPolicy.MIDDLE
+        item.approval_policy = ApprovalPolicy.BOTH
         item.save()
         receipt = new_document(DocumentType.RECEIPT, self.keeper)
-        add_serial_in_line(receipt, item, ["SERIAL-100", "SERIAL-200"])
+        add_serial_in_line(receipt, item, ["SERIAL-100", "SERIAL-200", "SERIAL-300"])
         post_document(receipt.pk, self.keeper)
         case = RequestCase.objects.create(requester=self.employee)
         req = GoodsRequest.objects.create(case=case, requester=self.employee, description="موتور درخواستی",
-                                          requested_quantity=2, quantity=2)
-        process(req.pk, self.keeper, "match", {"item": item, "policy": ApprovalPolicy.BOTH})
+                                          requested_quantity=3, quantity=3)
+        process(req.pk, self.keeper, "match", {"item": item})
         req.refresh_from_db()
         self.decide(req, self.middle)
         self.decide(req, self.ceo)
@@ -123,17 +135,22 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertContains(before, "موتور تک‌قطعه‌ای")
         self.assertContains(before, "پس از تحویل ثبت می‌شود")
         self.assertNotContains(before, "SERIAL-100")
+        self.assertNotContains(before, "تحویل‌شده:")
         self.client.force_login(self.keeper)
         form_page = self.client.get(reverse("inventory:request_line", args=[req.pk]))
         self.assertContains(form_page, "SERIAL-100")
         self.assertContains(form_page, 'type="checkbox"')
         process(req.pk, self.keeper, "deliver", {"units": list(item.units.order_by("pk"))})
+        GoodsRequest.objects.filter(pk=req.pk).update(quantity=9)
         for actor in (self.employee, self.middle, self.ceo, self.keeper):
             self.client.force_login(actor)
             printed = self.client.get(print_url)
             self.assertContains(printed, "موتور تک‌قطعه‌ای")
             self.assertContains(printed, "SERIAL-100")
             self.assertContains(printed, "SERIAL-200")
+            self.assertContains(printed, "SERIAL-300", count=1)
+            self.assertContains(printed, "فهرست کامل در پیوست")
+            self.assertContains(printed, "تحویل‌شده:</span> <strong>3</strong>")
         outsider = User.objects.create(username="other_employee", role=Role.EMPLOYEE)
         self.client.force_login(outsider)
         self.assertEqual(self.client.get(print_url).status_code, 404)
@@ -161,14 +178,14 @@ class WorkflowTests(WorkflowFixtures, TestCase):
     def test_incomplete_item_can_be_routed_to_middle_manager(self):
         self.item.consumable = None
         self.item.project_related = None
-        self.item.approval_policy = None
+        self.item.approval_policy = ApprovalPolicy.MIDDLE
         self.item.save()
         req = GoodsRequest.objects.create(requester=self.employee, description="کالای قدیمی",
                                           requested_quantity=1, quantity=1)
         self.client.force_login(self.keeper)
         url = reverse("inventory:request_line", args=[req.pk])
         response = self.client.post(url, {"action": "review", "decision": "match", "item": self.item.pk,
-                                          "middle": self.middle.pk, "policy": ApprovalPolicy.MIDDLE})
+                                          "middle": self.middle.pk})
         self.assertEqual(response.status_code, 302)
         req.refresh_from_db()
         self.assertEqual((req.status, req.middle_id), (State.MIDDLE, self.middle.pk))
@@ -183,53 +200,200 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         req.refresh_from_db()
         self.assertEqual(req.status, State.READY)
 
+    def test_specialized_item_requires_requester_confirmation(self):
+        for actor in (self.employee, self.middle, self.ceo, self.keeper):
+            actor.signature_png = png()
+            actor.save(update_fields=["signature_png"])
+        item = make_specialized_item(code="SPEC-1", specifications="ولتاژ ۲۲۰ ولت، توان ۱.۵ کیلووات")
+        item.consumable = item.project_related = False
+        item.approval_policy = ApprovalPolicy.BOTH
+        item.category = self.category
+        item.save()
+        case = RequestCase.objects.create(requester=self.employee)
+        req = GoodsRequest.objects.create(case=case, requester=self.employee, description="موتور",
+                                          requested_quantity=1, quantity=1)
+        process(req.pk, self.keeper, "match", {"item": item, "policy": ApprovalPolicy.BOTH})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPEC_REVIEW)
+        self.assertEqual(req.spec_text, "ولتاژ ۲۲۰ ولت، توان ۱.۵ کیلووات")
+        self.client.force_login(self.employee)
+        page = self.client.get(reverse("inventory:request_line", args=[req.pk]))
+        self.assertContains(page, "ولتاژ ۲۲۰ ولت")
+        self.assertContains(page, "تأیید مشخصات ارسال‌شده توسط انبار")
+        with self.assertRaises(ValidationError):
+            process(req.pk, self.keeper, "send_approvals", {})
+        process(req.pk, self.employee, "reject_spec", {"requester_note": "توان ۳ کیلووات لازم است"})
+        req.refresh_from_db()
+        self.assertEqual((req.status, req.requester_note), (State.SPEC_REJECTED, "توان ۳ کیلووات لازم است"))
+        other = make_specialized_item(code="SPEC-2", specifications="توان ۳ کیلووات")
+        other.consumable = other.project_related = False
+        other.approval_policy = ApprovalPolicy.BOTH
+        other.category = self.category
+        other.save()
+        process(req.pk, self.keeper, "match", {"item": other})
+        req.refresh_from_db()
+        self.assertEqual((req.status, req.item_id), (State.SPEC_REVIEW, other.pk))
+        process(req.pk, self.employee, "confirm_spec", {})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPEC_CONFIRMED)
+        process(req.pk, self.keeper, "send_approvals", {})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.MIDDLE)
+        self.decide(req, self.middle)
+        self.assertEqual(req.status, State.CEO)
+        self.decide(req, self.ceo)
+        self.assertEqual(req.status, State.READY)
+        print_url = reverse("inventory:request_print", args=[case.pk])
+        self.assertNotContains(self.client.get(print_url), "سابقه تبادل مشخصات")
+        printed = self.client.get(print_url, {"details": "1"})
+        self.assertContains(printed, "سابقه تبادل مشخصات")
+        self.assertContains(printed, "توان ۳ کیلووات")
+        self.assertContains(printed, "توان ۳ کیلووات لازم است")
+        self.assertContains(printed, "تأیید متقاضی")
+
+    def test_general_item_skips_spec_confirmation(self):
+        self.item.approval_policy = ApprovalPolicy.MIDDLE
+        self.item.save()
+        req = GoodsRequest.objects.create(requester=self.employee, description="پیچ",
+                                          requested_quantity=1, quantity=1)
+        process(req.pk, self.keeper, "match", {"item": self.item})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.MIDDLE)
+        self.assertEqual(req.spec_round, 0)
+
+    def test_nested_categories_and_review_filter(self):
+        self.client.force_login(self.keeper)
+        parent = self.category
+        for name in ("برقی", "دریل", "شارژی"):
+            response = self.client.post(reverse("inventory:categories"), {
+                "name": name, "parent": parent.pk, "is_active": "on",
+            })
+            self.assertEqual(response.status_code, 302)
+            parent = Category.objects.get(name=name, parent=parent)
+        response = self.client.post(reverse("inventory:category_edit", args=[self.category.pk]), {
+            "name": self.category.name, "parent": parent.pk, "is_active": "on",
+        })
+        self.assertIn("parent", response.context["form"].errors)
+        self.category.refresh_from_db()
+        self.assertIsNone(self.category.parent_id)
+        req = GoodsRequest.objects.create(requester=self.employee, description="دریل",
+                                          requested_quantity=1, quantity=1)
+        url = reverse("inventory:request_line", args=[req.pk])
+        response = self.client.get(url)
+        self.assertContains(response, "review-categories")
+        self.assertEqual(response.context["item_categories"][self.item.pk], self.category.pk)
+        self.client.force_login(self.employee)
+        self.assertNotContains(self.client.get(url), "review-categories")
+
+    def test_categories_are_managed_by_storekeeper(self):
+        self.client.force_login(self.keeper)
+        response = self.client.post(reverse("inventory:categories"), {"name": "ابزار برقی", "is_active": "on"})
+        self.assertEqual(response.status_code, 302)
+        category = Category.objects.get(name="ابزار برقی")
+        self.assertEqual(category.created_by, self.keeper)
+        self.assertContains(self.client.get(reverse("inventory:category_edit", args=[category.pk])), "ابزار برقی")
+        for actor in (self.employee, self.middle, self.ceo):
+            self.client.force_login(actor)
+            self.assertEqual(self.client.get(reverse("inventory:categories")).status_code, 403)
+            self.assertEqual(self.client.post(reverse("inventory:categories"), {"name": "ممنوع"}).status_code, 403)
+
+    def test_nested_category_choices_on_item_and_parent_forms(self):
+        self.client.force_login(self.keeper)
+        child = Category.objects.create(name="ابزار دستی", parent=self.category)
+        leaf = Category.objects.create(name="آچار", parent=child)
+        self.category.is_active = False
+        self.category.save(update_fields=["is_active"])
+        self.item.category = leaf
+        self.item.save(update_fields=["category"])
+
+        for url in (reverse("inventory:item_create"), reverse("inventory:item_edit", args=[self.item.pk])):
+            response = self.client.get(url)
+            self.assertContains(response, "item-category")
+            self.assertCountEqual(
+                [row["id"] for row in response.context["category_tree"]],
+                [self.category.pk, child.pk, leaf.pk],
+            )
+        response = self.client.get(reverse("inventory:item_edit", args=[self.item.pk]))
+        self.assertEqual(response.context["form"]["category"].value(), leaf.pk)
+        self.assertNotIn(self.category, response.context["form"].fields["category"].queryset)
+
+        response = self.client.get(reverse("inventory:category_edit", args=[self.category.pk]))
+        self.assertContains(response, "parent-category")
+        self.assertFalse(response.context["category_tree"])
+        response = self.client.get(reverse("inventory:category_edit", args=[leaf.pk]))
+        self.assertEqual(response.context["form"]["parent"].value(), child.pk)
+        self.assertCountEqual(
+            [row["id"] for row in response.context["category_tree"]],
+            [self.category.pk, child.pk],
+        )
+
+    def test_item_form_sets_serial_and_requires_specs_for_specialized(self):
+        self.client.force_login(self.keeper)
+        base = {"name": "کالای تخصصی جدید", "internal_code": "TS-1", "unit": "pcs", "tracking_mode": "bulk",
+                "consumable": "0", "project_related": "0", "approval_policy": "none",
+                "category": self.category.pk, "item_class": "specialized"}
+        self.assertContains(self.client.post(reverse("inventory:item_create"), base), "مشخصات کامل کالا")
+        base["specifications"] = "مشخصات دقیق کالای تخصصی"
+        response = self.client.post(reverse("inventory:item_create"), {**base, "manufacturer_model_code": "   "})
+        self.assertFormError(response.context["form"], "manufacturer_model_code", "برای کالای تخصصی، کد مدل سازنده الزامی است.")
+        base["manufacturer_model_code"] = " MODEL-123 "
+        self.assertEqual(self.client.post(reverse("inventory:item_create"), base).status_code, 302)
+        item = Item.objects.get(internal_code="TS-1")
+        self.assertEqual(item.item_class, ItemClass.SPECIALIZED)
+        self.assertEqual(item.category, self.category)
+        self.assertTrue(item.serial_number.startswith("ITM-"))
+        self.assertEqual(item.specifications, "مشخصات دقیق کالای تخصصی")
+        self.assertEqual(item.manufacturer_model_code, "MODEL-123")
+        edit_url = reverse("inventory:item_edit", args=[item.pk])
+        response = self.client.post(edit_url, {**base, "manufacturer_model_code": ""})
+        self.assertFormError(response.context["form"], "manufacturer_model_code", "برای کالای تخصصی، کد مدل سازنده الزامی است.")
+        item.refresh_from_db()
+        self.assertEqual(item.manufacturer_model_code, "MODEL-123")
+        base.update(internal_code="GENERAL-1", item_class="general", manufacturer_model_code="", specifications="")
+        self.assertEqual(self.client.post(reverse("inventory:item_create"), base).status_code, 302)
+
     def test_missing_approver_reports_unsent_request(self):
         self.employee.supervisor = None
         self.employee.save(update_fields=["supervisor"])
+        self.item.approval_policy = ApprovalPolicy.MIDDLE
+        self.item.save()
         req = GoodsRequest.objects.create(requester=self.employee, description="قطعه",
                                           requested_quantity=1, quantity=1)
         self.client.force_login(self.keeper)
         response = self.client.post(reverse("inventory:request_line", args=[req.pk]),
-                                    {"action": "review", "decision": "match", "item": self.item.pk,
-                                     "policy": ApprovalPolicy.MIDDLE}, follow=True)
+                                    {"action": "review", "decision": "match", "item": self.item.pk}, follow=True)
         self.assertContains(response, "به مدیر میانی ارسال نشد")
         req.refresh_from_db()
         self.assertEqual(req.status, State.ROUTE)
         self.assertFalse(Notification.objects.filter(recipient=self.middle, event__goods_request=req).exists())
 
-    def test_keeper_selects_approval_path_per_line(self):
+    def test_approval_path_comes_from_item_not_storekeeper(self):
         self.client.force_login(self.keeper)
         for policy in (ApprovalPolicy.MIDDLE, ApprovalPolicy.BOTH):
+            self.item.approval_policy = policy
+            self.item.save()
             req = GoodsRequest.objects.create(requester=self.employee, description="قطعه",
                                               requested_quantity=1, quantity=1)
             url = reverse("inventory:request_line", args=[req.pk])
             response = self.client.get(url)
-            self.assertContains(response, "فقط امضای مدیر میانی")
-            self.assertContains(response, "امضای مدیر میانی و سپس مدیرعامل")
+            # انباردار نباید گزینهٔ انتخاب مجوز را ببیند؛ از خود کالا خوانده می‌شود.
+            self.assertNotContains(response, "امضاهای لازم برای بازبینی مدیر")
             response = self.client.post(url, {"action": "review", "decision": "match", "item": self.item.pk})
-            self.assertEqual(response.status_code, 200)
-            req.refresh_from_db()
-            self.assertEqual(req.status, State.NEW)
-            response = self.client.post(url, {"action": "review", "decision": "match", "item": self.item.pk, "policy": policy})
             self.assertEqual(response.status_code, 302)
             req.refresh_from_db()
             self.assertEqual(req.policy, policy)
+            self.assertEqual(req.status, State.MIDDLE)
             self.decide(req, self.middle)
             if policy == ApprovalPolicy.BOTH:
                 self.assertEqual(req.status, State.CEO)
-                self.client.force_login(self.ceo)
-                self.assertNotContains(self.client.get(url), "امضاهای لازم برای این قلم")
-                self.assertEqual(self.client.post(url, {"action": "refer", "policy": ApprovalPolicy.MIDDLE,
-                                                       "middle": self.middle.pk, "reason": "تغییر"}).status_code, 403)
                 self.decide(req, self.ceo)
-                self.client.force_login(self.keeper)
             self.assertEqual(req.status, State.READY)
             stock_up(self.item, 1, self.keeper)
             process(req.pk, self.keeper, "deliver", {})
             req.refresh_from_db()
             self.assertEqual(req.status, State.DELIVERED)
 
-    def test_purchase_requires_both_approvals_and_one_decision(self):
+    def test_purchase_flow_requires_middle_then_spec_confirmation(self):
         req = GoodsRequest.objects.create(requester=self.employee, description="قطعه",
                                           requested_quantity=1, quantity=1)
         url = reverse("inventory:request_line", args=[req.pk])
@@ -249,9 +413,26 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         req.refresh_from_db()
         self.assertTrue(req.purchase)
         self.assertEqual(req.policy, ApprovalPolicy.BOTH)
-        process(req.pk, self.keeper, "refer", {"middle": self.middle, "policy": ApprovalPolicy.MIDDLE, "reason": "بازبینی"})
+        self.assertEqual(req.status, State.PURCHASE_MIDDLE)
+        # تأیید خرید توسط مدیر میانی؛ سپس تبادل مشخصات با متقاضی
+        self.decide(req, self.middle)
+        self.assertEqual(req.status, State.SPEC_DRAFT)
+        process(req.pk, self.keeper, "send_spec", {"spec_text": "مشخصات پیشنهادی"})
         req.refresh_from_db()
-        self.assertEqual(req.policy, ApprovalPolicy.BOTH)
+        self.assertEqual((req.status, req.spec_text, req.spec_round), (State.SPEC_REVIEW, "مشخصات پیشنهادی", 1))
+        process(req.pk, self.employee, "reject_spec", {"requester_note": "مشخصات متفاوت"})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPEC_REJECTED)
+        self.assertEqual(req.requester_note, "مشخصات متفاوت")
+        process(req.pk, self.keeper, "send_spec", {"spec_text": "مشخصات اصلاح‌شده"})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPEC_REVIEW)
+        process(req.pk, self.employee, "confirm_spec", {})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPEC_CONFIRMED)
+        process(req.pk, self.keeper, "send_approvals", {"policy": ApprovalPolicy.MIDDLE})
+        req.refresh_from_db()
+        self.assertEqual((req.policy, req.status), (ApprovalPolicy.BOTH, State.MIDDLE))
         self.decide(req, self.middle)
         self.assertEqual(req.status, State.CEO)
         self.decide(req, self.ceo)
@@ -263,10 +444,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
                                                    "item": self.item, "quantity": 1})
         other.refresh_from_db()
         self.assertEqual((other.policy, other.item_id, other.quantity), (ApprovalPolicy.BOTH, None, 2))
-        other.policy = ApprovalPolicy.MIDDLE
-        other.save(update_fields=["policy"])
-        self.decide(other, self.middle)
-        self.assertEqual(other.status, State.CEO)
+        self.assertEqual(other.status, State.PURCHASE_MIDDLE)
 
     def test_all_policy_paths(self):
         self.assertEqual(self.new().status, State.READY)
@@ -324,7 +502,9 @@ class WorkflowTests(WorkflowFixtures, TestCase):
             process(req.pk, self.ceo, "refer", data)
         self.client.force_login(self.keeper)
         self.assertContains(self.client.get(reverse("inventory:requests_new")), f"REQ-{req.pk}")
-        self.assertContains(self.client.get(reverse("inventory:request_detail", args=[req.pk])), "تعیین مسیر بررسی یا خرید")
+        detail_page = self.client.get(reverse("inventory:request_detail", args=[req.pk]))
+        self.assertContains(detail_page, "ارجاع مجدد به تأییدکننده")
+        self.assertNotContains(detail_page, "تعیین مسیر بررسی یا خرید")
         process(req.pk, self.keeper, "refer", data)
         req.refresh_from_db()
         self.assertEqual(req.status, State.MIDDLE)
@@ -384,12 +564,13 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertContains(saved_request, "مهره")
         self.client.force_login(self.keeper)
         first_line = GoodsRequest.objects.get(position=1)
-        self.assertContains(self.client.get(reverse("inventory:request_line", args=[first_line.pk])), "ارجاع برای بازبینی مدیر")
-        form_data = {"name": "کالای جدید", "internal_code": "NEW", "unit": "pcs", "tracking_mode": "bulk", "consumable": "0", "project_related": "1", "approval_policy": "none"}
+        self.assertContains(self.client.get(reverse("inventory:request_line", args=[first_line.pk])), "بررسی و ارسال برای متقاضی")
+        form_data = {"name": "کالای جدید", "internal_code": "NEW", "unit": "pcs", "tracking_mode": "bulk", "consumable": "0", "project_related": "1", "approval_policy": "none", "category": self.category.pk, "item_class": "general"}
         self.assertContains(self.client.post(reverse("inventory:item_create"), form_data), "پروژه را انتخاب کنید")
         form_data["project_related"] = "0"
         self.assertEqual(self.client.post(reverse("inventory:item_create"), form_data).status_code, 302)
         item = Item.objects.get(internal_code="NEW")
+        self.assertTrue(item.serial_number.startswith("ITM-"))
         edit_url = reverse("inventory:item_edit", args=[item.pk])
         self.assertContains(self.client.get(edit_url), "کالای جدید")
         form_data.update(name="نام ویرایش‌شده", note="یادداشت تایپ‌شده")
@@ -455,7 +636,9 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertEqual(self.client.post(reverse("inventory:request_create"), request_payload(["قلم فوری", "قلم مردود", "قلم خرید"], self.project.pk, self.task.pk)).status_code, 302)
         case = RequestCase.objects.get()
         ready, reject, purchase = list(case.lines.order_by("position"))
-        process(ready.pk, self.keeper, "match", {"item": self.item, "policy": ApprovalPolicy.MIDDLE})
+        self.item.approval_policy = ApprovalPolicy.MIDDLE
+        self.item.save()
+        process(ready.pk, self.keeper, "match", {"item": self.item})
         ready.refresh_from_db()
         self.decide(ready, self.middle)
         second = make_bulk_item(code="PRIVATE", name="نام داخلی محرمانه")
@@ -466,6 +649,13 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         reject.refresh_from_db()
         process(reject.pk, self.middle, "reject", {"revision": reject.revision, "reason": "رد نمونه"})
         process(purchase.pk, self.keeper, "purchase", {"reason": "بررسی خرید", "policy": ApprovalPolicy.BOTH})
+        purchase.refresh_from_db()
+        self.decide(purchase, self.middle)
+        purchase.refresh_from_db()
+        process(purchase.pk, self.keeper, "send_spec", {"spec_text": "مشخصات قلم خرید"})
+        process(purchase.pk, self.employee, "confirm_spec", {})
+        purchase.refresh_from_db()
+        process(purchase.pk, self.keeper, "send_approvals", {"policy": ApprovalPolicy.BOTH})
         purchase.refresh_from_db()
         self.decide(purchase, self.middle)
         self.decide(purchase, self.ceo)
@@ -479,7 +669,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
             self.assertContains(limited, text)
         self.assertNotContains(limited, "مدیر نمونه")
         self.assertContains(limited, "نام داخلی محرمانه")
-        self.assertContains(limited, "شماره سریال")
+        self.assertNotContains(limited, "شماره سریال")
         self.client.force_login(self.keeper)
         printed = self.client.get(url)
         self.assertContains(printed, "نام داخلی محرمانه")
@@ -488,7 +678,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertContains(printed, "مدیر عامل: مدیر نمونه")
         self.client.force_login(self.middle)
         self.assertContains(self.client.get(url), "قلم فوری")
-        old = AuditEvent.objects.get(goods_request=purchase, actor=self.middle, kind="approve")
+        old = AuditEvent.objects.filter(goods_request=purchase, actor=self.middle, kind="approve").order_by("pk").first()
         signature_url = reverse("accounts:signature")
         response = self.client.post(signature_url, {"image": SimpleUploadedFile("invalid.png", b"not a PNG")})
         self.assertContains(response, "۱۶۰۰")
@@ -537,3 +727,273 @@ class ParallelDeliveryTests(WorkflowFixtures, TransactionTestCase):
         first, second = self.new(), self.new()
         stock_up(self.item, 1, self.keeper)
         self.race([first.pk, second.pk])
+
+
+class SplitAndUnitTests(WorkflowFixtures, TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._media_dir = tempfile.mkdtemp()
+        cls._media_override = override_settings(MEDIA_ROOT=cls._media_dir)
+        cls._media_override.enable()
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls._media_override.disable()
+        shutil.rmtree(cls._media_dir, ignore_errors=True)
+
+    def setUp(self):
+        self.bootstrap()
+
+    def test_partial_stock_proposes_split_and_managers_approve_separately(self):
+        self.item.approval_policy = ApprovalPolicy.MIDDLE
+        self.item.save()
+        stock_up(self.item, 3, self.keeper)
+        req = GoodsRequest.objects.create(
+            requester=self.employee, description="پیچ", requested_quantity=10, quantity=10
+        )
+        process(req.pk, self.keeper, "match", {"item": self.item})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPLIT_REVIEW)
+        self.assertEqual((req.available_quantity, req.shortfall_quantity), (Decimal("3"), Decimal("7")))
+
+        # متقاضی پیشنهاد را رد می‌کند و انباردار دوباره کالا را وصل می‌کند.
+        process(req.pk, self.employee, "reject_split", {"requester_note": "مدل دیگری می‌خواهم"})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPLIT_REJECTED)
+        process(req.pk, self.keeper, "match", {"item": self.item})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPLIT_REVIEW)
+
+        process(req.pk, self.employee, "confirm_split", {})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPLIT_CONFIRMED)
+
+        process(req.pk, self.keeper, "send_approvals", {})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.MIDDLE)
+        self.assertEqual(req.quantity, Decimal("3"))
+        purchase = GoodsRequest.objects.get(purchase=True, requester=self.employee)
+        self.assertEqual((purchase.requested_quantity, purchase.status), (Decimal("7"), State.PURCHASE_MIDDLE))
+
+        # مدیر، قلم موجودی و قلم خرید را جداگانه تأیید می‌کند.
+        process(req.pk, self.middle, "approve", {"revision": req.revision})
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.READY)
+        process(purchase.pk, self.middle, "approve", {"revision": purchase.revision})
+        purchase.refresh_from_db()
+        # خریدِ تفکیک‌شده دیگر به انبار برنمی‌گردد؛ مستقیم به مدیرعامل می‌رود.
+        self.assertEqual((purchase.status, purchase.ceo_id), (State.CEO, self.ceo.pk))
+        process(purchase.pk, self.ceo, "approve", {"revision": purchase.revision})
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.status, State.PURCHASED)
+
+    def test_request_form_defaults_to_single_line(self):
+        self.client.force_login(self.employee)
+        response = self.client.get(reverse("inventory:request_create"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="lines-0-description"')
+        self.assertNotContains(response, 'name="lines-1-description"')
+
+    def test_storekeeper_cannot_review_request_awaiting_ceo(self):
+        req = self.new(ApprovalPolicy.BOTH)
+        self.decide(req, self.middle)
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.CEO)
+        self.client.force_login(self.keeper)
+        page = self.client.get(reverse("inventory:request_line", args=[req.pk]))
+        self.assertNotContains(page, 'name="action" value="review"')
+        self.assertNotContains(page, 'name="action" value="purchase"')
+        with self.assertRaises(ValidationError):
+            process(req.pk, self.keeper, "match", {"item": self.item})
+        with self.assertRaises(ValidationError):
+            process(req.pk, self.keeper, "purchase", {"reason": "دلیل"})
+
+    def test_item_location_is_storekeeper_only(self):
+        self.client.force_login(self.keeper)
+        payload = {
+            "name": "کالای مکان‌دار", "internal_code": "LOC-1", "unit": "pcs",
+            "tracking_mode": "bulk", "consumable": "0", "project_related": "0",
+            "approval_policy": "none", "category": self.category.pk,
+            "item_class": "general", "location": "قفسه A-12 / Shelf B3",
+        }
+        self.assertEqual(self.client.post(reverse("inventory:item_create"), payload).status_code, 302)
+        item = Item.objects.get(internal_code="LOC-1")
+        self.assertEqual(item.location, "قفسه A-12 / Shelf B3")
+        self.assertContains(self.client.get(reverse("inventory:item_detail", args=[item.pk])), "Shelf B3")
+        self.client.force_login(self.ceo)
+        ceo_page = self.client.get(reverse("inventory:item_detail", args=[item.pk]))
+        self.assertNotContains(ceo_page, "Shelf B3")
+        self.assertNotContains(ceo_page, "مکان کالا")
+
+    def test_request_uses_only_needed_to_and_preserves_older_dates(self):
+        self.employee.signature_png = png()
+        self.employee.save(update_fields=["signature_png"])
+        self.client.force_login(self.employee)
+        url = reverse("inventory:request_create")
+        payload = request_payload(["پیچ"], self.project.pk, self.task.pk)
+        page = self.client.get(url)
+        self.assertNotContains(page, 'name="lines-0-needed_from"')
+        self.assertContains(page, 'name="lines-0-needed_to"')
+        payload["lines-0-needed_to"] = ""
+        response = self.client.post(url, payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(RequestCase.objects.exists())
+        payload["lines-0-needed_to"] = "1405/10/05"
+        response = self.client.post(url, payload)
+        self.assertEqual(response.status_code, 302)
+        req = GoodsRequest.objects.get()
+        self.assertIsNone(req.needed_from)
+        self.assertIsNotNone(req.needed_to)
+        for name, args in (("inventory:request_detail", [req.case_id]),
+                           ("inventory:request_line", [req.pk]),
+                           ("inventory:request_print", [req.case_id])):
+            self.assertContains(self.client.get(reverse(name, args=args)), "1405/10/05")
+        req.needed_from = req.needed_to
+        req.save(update_fields=["needed_from"])
+        for name, args in (("inventory:request_detail", [req.case_id]),
+                           ("inventory:request_line", [req.pk]),
+                           ("inventory:request_print", [req.case_id])):
+            self.assertContains(self.client.get(reverse(name, args=args)), "1405/10/05", count=2)
+
+    def test_integer_unit_rejects_fractional_request_quantity(self):
+        self.employee.signature_png = png()
+        self.employee.save(update_fields=["signature_png"])
+        self.client.force_login(self.employee)
+        url = reverse("inventory:request_create")
+        payload = request_payload(["پیچ"], self.project.pk, self.task.pk)
+        payload["lines-0-requested_quantity"] = "2.5"
+        self.assertEqual(self.client.post(url, payload).status_code, 200)
+        self.assertFalse(RequestCase.objects.exists())
+        payload["lines-0-requested_quantity"] = "3"
+        self.assertEqual(self.client.post(url, payload).status_code, 302)
+        self.assertEqual(GoodsRequest.objects.get().requested_quantity, Decimal("3"))
+
+    def test_storekeeper_defines_unit_decimal_policy(self):
+        self.client.force_login(self.keeper)
+        self.client.post(reverse("inventory:units"), {"name": "متر مربع", "is_active": "on", "allow_decimal": "on"})
+        self.assertTrue(Unit.objects.get(name="متر مربع").allow_decimal)
+        self.client.post(reverse("inventory:units"), {"name": "کارتن", "is_active": "on"})
+        self.assertFalse(Unit.objects.get(name="کارتن").allow_decimal)
+
+    def test_integer_unit_blocks_fractional_stock_document(self):
+        from inventory.models import DocumentLine
+        from inventory.services import collect_draft_errors
+
+        doc = new_document(DocumentType.RECEIPT, self.keeper)
+        DocumentLine.objects.create(document=doc, item=self.item, quantity=Decimal("1.5"), position=0)
+        errors = collect_draft_errors(doc)
+        self.assertTrue(any("عدد صحیح" in error for error in errors))
+
+    def test_item_condition_is_set_by_storekeeper_and_shown_to_requester(self):
+        self.client.force_login(self.keeper)
+        payload = {
+            "name": "کالای دست دوم", "internal_code": "COND-1", "unit": "pcs",
+            "tracking_mode": "bulk", "consumable": "0", "project_related": "0",
+            "approval_policy": "none", "category": self.category.pk,
+            "item_class": "general", "condition": "used", "is_active": "on",
+        }
+        self.assertEqual(self.client.post(reverse("inventory:item_create"), payload).status_code, 302)
+        item = Item.objects.get(internal_code="COND-1")
+        self.assertEqual(item.condition, "used")
+        req = GoodsRequest.objects.create(
+            requester=self.employee, description="کالای دست دوم", requested_quantity=1, quantity=1
+        )
+        process(req.pk, self.keeper, "match", {"item": item})
+        self.client.force_login(self.employee)
+        page = self.client.get(reverse("inventory:request_line", args=[req.pk]))
+        self.assertContains(page, "دست دوم")
+
+    def test_item_loan_flag_and_source_shown_to_requester(self):
+        self.client.force_login(self.keeper)
+        payload = {
+            "name": "کالای امانی", "internal_code": "LOAN-1", "unit": "pcs",
+            "tracking_mode": "bulk", "consumable": "0", "project_related": "0",
+            "approval_policy": "none", "category": self.category.pk,
+            "item_class": "general", "condition": "new", "is_loan": "on",
+            "loan_source": "شرکت پیمانکار الف", "is_active": "on",
+        }
+        self.assertEqual(self.client.post(reverse("inventory:item_create"), payload).status_code, 302)
+        item = Item.objects.get(internal_code="LOAN-1")
+        self.assertTrue(item.is_loan)
+        self.assertEqual(item.loan_source, "شرکت پیمانکار الف")
+
+        payload.pop("loan_source")
+        payload["internal_code"] = "LOAN-2"
+        self.assertEqual(self.client.post(reverse("inventory:item_create"), payload).status_code, 200)
+        self.assertFalse(Item.objects.filter(internal_code="LOAN-2").exists())
+
+        req = GoodsRequest.objects.create(
+            requester=self.employee, description="کالای امانی", requested_quantity=1, quantity=1
+        )
+        process(req.pk, self.keeper, "match", {"item": item})
+        self.client.force_login(self.employee)
+        page = self.client.get(reverse("inventory:request_line", args=[req.pk]))
+        self.assertContains(page, "امانت از: شرکت پیمانکار الف")
+
+    def test_item_images_are_private_to_storekeeper_and_ceo(self):
+        item = make_bulk_item(code="IMG-1", name="کالای عکس‌دار")
+        gallery = reverse("inventory:item_images", args=[item.pk])
+        upload = reverse("inventory:item_image_upload", args=[item.pk])
+
+        self.client.force_login(self.keeper)
+        files = [
+            SimpleUploadedFile("a.png", png(), content_type="image/png"),
+            SimpleUploadedFile("b.png", png(b"\xff\x00\x00\xff"), content_type="image/png"),
+        ]
+        self.assertEqual(self.client.post(upload, {"images": files}).status_code, 302)
+        self.assertEqual(item.images.count(), 2)
+        self.assertEqual(self.client.get(gallery).status_code, 200)
+
+        image = item.images.first()
+        file_url = reverse("inventory:item_image_file", args=[image.pk])
+        response = self.client.get(file_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"\x89PNG"))
+
+        self.client.force_login(self.ceo)
+        self.assertEqual(self.client.get(gallery).status_code, 200)
+        response = self.client.get(file_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"\x89PNG"))
+
+        for actor in (self.middle, self.employee):
+            self.client.force_login(actor)
+            self.assertEqual(self.client.get(gallery).status_code, 403)
+            self.assertEqual(self.client.get(file_url).status_code, 403)
+            self.assertEqual(
+                self.client.post(
+                    upload, {"images": [SimpleUploadedFile("c.png", png(), content_type="image/png")]}
+                ).status_code,
+                403,
+            )
+
+        self.client.force_login(self.keeper)
+        self.assertEqual(self.client.post(reverse("inventory:item_image_delete", args=[image.pk])).status_code, 302)
+        self.assertEqual(item.images.count(), 1)
+
+    def test_storekeeper_manages_units_and_request_unit_is_a_choice(self):
+        self.client.force_login(self.keeper)
+        response = self.client.post(reverse("inventory:units"), {"name": "کارتن", "is_active": "on"})
+        self.assertEqual(response.status_code, 302)
+        unit = Unit.objects.get(name="کارتن")
+        self.assertEqual(unit.created_by, self.keeper)
+        self.assertTrue(unit.code)
+        for actor in (self.employee, self.middle, self.ceo):
+            self.client.force_login(actor)
+            self.assertEqual(self.client.get(reverse("inventory:units")).status_code, 403)
+
+        self.client.force_login(self.keeper)
+        self.assertContains(self.client.get(reverse("inventory:item_create")), "کارتن")
+
+        self.employee.signature_png = png()
+        self.employee.save(update_fields=["signature_png"])
+        self.client.force_login(self.employee)
+        payload = request_payload(["پیچ"], self.project.pk, self.task.pk)
+        payload["lines-0-requested_unit"] = "واحد دلبخواه"
+        self.assertEqual(self.client.post(reverse("inventory:request_create"), payload).status_code, 200)
+        self.assertFalse(RequestCase.objects.exists())
+        payload["lines-0-requested_unit"] = "عدد"
+        self.assertEqual(self.client.post(reverse("inventory:request_create"), payload).status_code, 302)
+        self.assertEqual(GoodsRequest.objects.get().requested_unit, "عدد")

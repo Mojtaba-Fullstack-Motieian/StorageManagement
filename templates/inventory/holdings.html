@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{% if warehouse %}کالاهای تحویلی به افراد{% else %}کالاهای تحویلی من{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{% if warehouse %}کالاهای تحویلی به افراد{% else %}کالاهای تحویلی من{% endif %}</h1><p class="subtitle">کالاهای تحویل‌شده و مقدار باقی‌مانده نزد افراد</p></div>
+{% if user.can_post_inout %}<div><a class="btn" href="{% url 'inventory:holdings' %}{% if not warehouse %}?scope=warehouse{% endif %}">{% if warehouse %}کالاهای تحویلی من{% else %}همه کالاهای تحویلی{% endif %}</a> <a class="btn" href="{% url 'inventory:return_queue' %}">درخواست‌های مرجوعی</a></div>{% endif %}</div>
+{% for title, rows in groups %}
+<section class="card queue-card">
+  <h2>{{ title }}</h2>
+  <div class="table-wrap"><table class="data queue-table">
+    <thead><tr><th>کالا</th>{% if warehouse %}<th>تحویل‌گیرنده</th>{% endif %}<th>پروژه</th><th>مقدار نزد فرد</th><th>در انتظار مرجوعی</th><th>درخواست</th>{% if not warehouse %}<th>عملیات</th>{% endif %}</tr></thead>
+    <tbody>{% for row in rows %}<tr>
+      <td>{{ row.req.item.name }}</td>{% if warehouse %}<td>{{ row.req.requester.display_name }}</td>{% endif %}
+      <td>{{ row.req.case.project.name|default:"—" }}</td><td>{{ row.remaining }} {{ row.req.item.get_unit_display }}</td><td>{{ row.pending }}</td>
+      <td><a href="{% url 'inventory:request_line' row.req.pk %}">REQ-{{ row.req.case_id|default:row.req.pk }}</a></td>
+      {% if not warehouse %}<td>{% if row.available > 0 %}<a class="btn btn-sm" href="{% url 'inventory:return_create' row.req.pk %}">درخواست مرجوعی</a>{% else %}در انتظار بررسی{% endif %}</td>{% endif %}
+    </tr>{% empty %}<tr><td colspan="7" class="table-empty">کالایی در این فهرست وجود ندارد.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endfor %}
+{% endblock %}

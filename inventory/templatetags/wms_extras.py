@@ -6,11 +6,17 @@ from django import template
 from inventory.jalali import format_jalali
 
 register = template.Library()
+_PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 
 @register.filter
 def jalali(value):
     return format_jalali(value)
+
+
+@register.filter
+def jalali_fa(value):
+    return format_jalali(value).translate(_PERSIAN_DIGITS)
 
 
 @register.filter

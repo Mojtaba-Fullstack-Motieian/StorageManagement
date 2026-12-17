@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}حساب من{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>حساب من</h1>
+    <p class="muted">مدیریت ایمیل، تایید حساب و تغییر رمز عبور</p>
+  </div>
+</div>
+
+<section class="panel" style="max-width:560px">
+  <p><strong>نام کاربری:</strong> {{ request.user.username }}</p>
+  <p><strong>نام:</strong> {{ request.user.display_name }}</p>
+  <p><strong>نقش:</strong> {{ request.user.role_label }}</p>
+  <p>
+    <strong>وضعیت ایمیل:</strong>
+    {% if request.user.email and request.user.email_verified %}
+      <span class="badge badge-ok">تایید شده ({{ request.user.email }})</span>
+    {% elif request.user.email %}
+      <span class="badge badge-warn">در انتظار تایید ({{ request.user.email }})</span>
+    {% else %}
+      <span class="badge">ثبت نشده</span>
+    {% endif %}
+  </p>
+
+  <hr style="margin:16px 0">
+
+  <form method="post">
+    {% csrf_token %}
+    <div class="form-row">
+      {{ form.email.label_tag }}
+      {{ form.email }}
+      {% if form.email.errors %}
+        <div class="form-errors">{{ form.email.errors }}</div>
+      {% endif %}
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button type="submit" class="btn btn-primary">ثبت و ارسال لینک تایید ایمیل</button>
+      <a href="{% url 'accounts:password_reset' %}" class="btn">تغییر رمز عبور از طریق ایمیل</a>
+      <a href="{% url 'accounts:password_change' %}" class="btn">تغییر رمز با رمز فعلی</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

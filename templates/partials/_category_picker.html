@@ -1,0 +1,5 @@
+<div data-form-category>
+  <div id="{{ picker_id }}" data-category-levels class="category-levels"></div>
+  <div data-category-fallback>{% include "partials/_field.html" with field=field %}</div>
+  {% for error in field.errors %}<span data-category-error hidden class="error-text">{{ error }}</span>{% endfor %}
+</div>

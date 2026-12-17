@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}تصاویر {{ item.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>تصاویر {{ item.name }}</h1>
+    <div class="subtitle">کد فنی: {{ item.internal_code }} — سریال کالا: {{ item.serial_number|default:"—" }}</div>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-ghost" href="{% url 'inventory:item_detail' item.pk %}">بازگشت به کالا</a>
+  </div>
+</div>
+
+<div class="message message-info">
+  این تصاویر محرمانه‌اند و فقط انباردار و مدیرعامل به آن‌ها دسترسی دارند.
+</div>
+
+{% if can_upload %}
+<div class="card editor-card">
+  <h2>افزودن تصویر</h2>
+  <form class="editor-form" method="post" action="{% url 'inventory:item_image_upload' item.pk %}" enctype="multipart/form-data">
+    {% csrf_token %}
+    <div class="field">
+      <label for="images">انتخاب تصویر (می‌توانید چند فایل را هم‌زمان انتخاب کنید)</label>
+      <input type="file" id="images" name="images" class="form-input" accept="image/*" multiple required>
+      <p class="help-text">فرمت‌های مجاز: jpg، jpeg، png، webp، gif — حداکثر ۱۰ مگابایت برای هر فایل.</p>
+    </div>
+    <button type="submit" class="btn btn-primary">بارگذاری تصاویر</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>تصاویر ثبت‌شده ({{ images|length }})</h2>
+  {% if images %}
+    <div class="image-grid">
+      {% for image in images %}
+        <figure class="image-card">
+          <a href="{% url 'inventory:item_image_file' image.pk %}" target="_blank" rel="noopener">
+            <img src="{% url 'inventory:item_image_file' image.pk %}" alt="تصویر {{ item.name }}" loading="lazy">
+          </a>
+          <figcaption>
+            <span class="muted small">{{ image.created_at|jalali_datetime }}{% if image.uploaded_by %} — {{ image.uploaded_by.display_name }}{% endif %}</span>
+            {% if can_upload %}
+              <form method="post" action="{% url 'inventory:item_image_delete' image.pk %}" onsubmit="return confirm('این تصویر حذف شود؟');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-ghost btn-sm">حذف</button>
+              </form>
+            {% endif %}
+          </figcaption>
+        </figure>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="muted">هنوز تصویری برای این کالا ثبت نشده است.</p>
+  {% endif %}
+</div>
+{% endblock %}

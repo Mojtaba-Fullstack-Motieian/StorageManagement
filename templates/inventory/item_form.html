@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -15,16 +16,23 @@
   </div>
 {% endif %}
 
-<div class="card" style="max-width:860px">
-  <form method="post" novalidate>
+<div class="card editor-card">
+  <form class="editor-form" method="post" novalidate>
     {% csrf_token %}
     {% for error in form.non_field_errors %}<div class="message message-error">{{ error }}</div>{% endfor %}
     <div class="form-row">
       {% include "partials/_field.html" with field=form.name %}
       {% include "partials/_field.html" with field=form.internal_code %}
+      {% include "partials/_category_picker.html" with field=form.category picker_id="item-category" %}
+      {% include "partials/_field.html" with field=form.item_class %}
+      {% include "partials/_field.html" with field=form.condition %}
+      {% include "partials/_check.html" with field=form.is_loan %}
+      <div id="loan-source-row" style="display:none">
+        {% include "partials/_field.html" with field=form.loan_source %}
+      </div>
       {% include "partials/_field.html" with field=form.manufacturer_model_code %}
+      {% include "partials/_field.html" with field=form.location %}
       {% include "partials/_field.html" with field=form.unit %}
-      {% include "partials/_field.html" with field=form.min_stock %}
       {% include "partials/_field.html" with field=form.tracking_mode %}
       {% include "partials/_field.html" with field=form.consumable %}
       {% include "partials/_field.html" with field=form.project_related %}
@@ -32,11 +40,40 @@
       {% include "partials/_field.html" with field=form.approval_policy %}
     </div>
     <div class="form-row">
+      {% include "partials/_field.html" with field=form.specifications %}
       {% include "partials/_field.html" with field=form.note %}
     </div>
     {% include "partials/_check.html" with field=form.is_active %}
+    {% if item %}
+      <p class="help-text">سریال کالا (اختصاص خودکار سامانه): <strong>{{ item.serial_number }}</strong></p>
+    {% else %}
+      <p class="help-text">سریال کالا پس از ذخیره به‌صورت خودکار توسط سامانه اختصاص می‌یابد.</p>
+    {% endif %}
     <hr class="divider">
     <button type="submit" class="btn btn-primary">ذخیره کالا</button>
   </form>
+  {% if item and user.can_post_inout %}
+    <hr class="divider">
+    <section class="help-text" aria-label="راهنمای حالت رهگیری">
+      <strong>راهنمای حالت رهگیری</strong>
+      <p><strong>تعدادی:</strong> فقط مقدار کل کالا ثبت می‌شود؛ مثلاً ۱۰۰ عدد پیچ. هنگام ورود و خروج، مقدار موجودی تغییر می‌کند و هر پیچ جداگانه شناسایی نمی‌شود.</p>
+      <p><strong>تک‌قطعه‌ای:</strong> هر قطعه جداگانه شناسه دارد و می‌تواند شماره سریال هم داشته باشد؛ مثلاً هر پمپ یا موتور. هنگام تحویل و مرجوعی، قطعه‌های مشخص انتخاب می‌شوند و می‌توان دید کدام قطعه در انبار است یا خارج شده است.</p>
+      <p>پس از ثبت اولین گردش قطعی، تغییر حالت رهگیری کالا مجاز نیست؛ چون سابقه موجودی بر اساس همان حالت ثبت شده است.</p>
+    </section>
+  {% endif %}
 </div>
+{{ category_tree|json_script:"category-tree" }}
+{% endblock %}
+{% block extra_scripts %}
+<script src="{% static 'js/category_picker.js' %}?v=3"></script>
+<script>
+  (function () {
+    var checkbox = document.getElementById("{{ form.is_loan.id_for_label }}");
+    var row = document.getElementById("loan-source-row");
+    if (!checkbox || !row) { return; }
+    function sync() { row.style.display = checkbox.checked ? "" : "none"; }
+    checkbox.addEventListener("change", sync);
+    sync();
+  })();
+</script>
 {% endblock %}

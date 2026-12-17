@@ -1,17 +1,18 @@
 {% extends "base.html" %}
+{% load wms_extras %}
 {% block content %}
 <div class="page-head"><h1>درخواست REQ-{{ case.pk }} — {{ status }}</h1>
   <a class="btn btn-primary" href="{% url 'inventory:request_print' case.pk %}">چاپ فرم درخواست</a>
 </div>
 <p>متقاضی: {{ case.requester.display_name }} | پروژه: {% if case.project %}{{ case.project.code }} — {{ case.project.name }}{% else %}—{% endif %} | تسک: {{ case.task.name|default:"—" }}</p>
 <div class="table-wrap"><table class="data">
-  <thead><tr><th>ردیف</th><th>شرح متقاضی</th><th>مقدار و واحد</th><th>تاریخ نیاز</th><th>وضعیت</th><th>اقدام</th></tr></thead>
+  <thead><tr><th>ردیف</th><th>شرح متقاضی</th><th>مقدار و واحد</th><th>نوع استفاده</th><th>تاریخ نیاز</th><th>وضعیت</th><th>اقدام</th></tr></thead>
   <tbody>{% for row in rows %}
-    <tr><td>{{ row.position }}</td><td>{{ row.description }}</td><td>{{ row.requested_quantity }} {{ row.requested_unit }}</td>
-      <td>{{ row.needed_on|date:"Y/m/d" }}</td><td>{{ row.get_status_display }}{% if row.purchase %} — خرید{% endif %}</td>
+    <tr><td>{{ row.position }}</td><td>{{ row.description }}</td><td>{{ row.requested_quantity }} {{ row.requested_unit }}</td><td>{{ row.get_purpose_display|default:"مشخص نشده" }}</td>
+      <td>{% if row.needed_from %}{{ row.needed_from|jalali }}{% if row.needed_to %} تا {% endif %}{% endif %}{% if row.needed_to %}{{ row.needed_to|jalali }}{% elif not row.needed_from %}—{% endif %}</td><td>{{ row.get_status_display }}{% if row.purchase %} — خرید{% endif %}{% if row.item %} — {{ row.item.get_condition_display }}{% if row.item.is_loan %} — امانت از: {{ row.item.loan_source }}{% endif %}{% endif %}</td>
       <td><a href="{% url 'inventory:request_line' row.pk %}">بررسی و تاریخچه قلم {{ row.position }}</a></td></tr>
-    {% if row.explanation %}<tr><td colspan="6">{{ row.explanation|linebreaksbr }}</td></tr>{% endif %}
+    {% if row.explanation %}<tr><td colspan="7">{{ row.explanation|linebreaksbr }}</td></tr>{% endif %}
   {% endfor %}
-  {% if case.explanation %}<tr><td colspan="6">توضیحات: {{ case.explanation|linebreaksbr }}</td></tr>{% endif %}
+  {% if case.explanation %}<tr><td colspan="7">توضیحات: {{ case.explanation|linebreaksbr }}</td></tr>{% endif %}
   </tbody></table></div>
 {% endblock %}

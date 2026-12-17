@@ -11,22 +11,20 @@
 <div class="page-head">
   <div>
     <h1>فهرست کالاها</h1>
-    <div class="subtitle">جست‌وجو با نام، کد داخلی یا کد مدل سازنده.</div>
+    <div class="subtitle">جست‌وجو با نام، کد فنی یا کد مدل سازنده.</div>
   </div>
   <div class="page-actions">
+    <a class="btn btn-ghost" href="{% url 'inventory:item_search' %}">جست‌وجوی پیشرفته</a>
+    {% if user.role == "storekeeper" %}<a class="btn btn-ghost" href="{% url 'inventory:categories' %}">دسته‌بندی کالاها</a>{% endif %}
     {% if not user.is_viewer_only %}<a class="btn btn-primary" href="{% url 'inventory:item_create' %}">کالای جدید</a>{% endif %}
   </div>
 </div>
 
 <div class="card">
-  <form method="get" class="filters">
+  <form method="get" class="filters editor-form">
     <div class="field">
       <label for="q">جست‌وجو</label>
-      <input type="search" id="q" name="q" value="{{ query }}" class="form-input" placeholder="نام، کد داخلی یا کد مدل">
-    </div>
-    <div class="checkline">
-      <input type="checkbox" id="low" name="low" value="1" class="form-check" {% if low_only %}checked{% endif %}>
-      <label for="low">فقط کالاهای زیر حداقل موجودی</label>
+      <input type="search" id="q" name="q" value="{{ query }}" class="form-input" placeholder="نام، کد فنی یا کد مدل">
     </div>
     <div class="checkline">
       <input type="checkbox" id="inactive" name="inactive" value="1" class="form-check" {% if show_inactive %}checked{% endif %}>
@@ -41,8 +39,8 @@
     <table class="data">
       <thead>
         <tr>
-          <th>نام کالا</th><th>کد داخلی</th><th>کد مدل</th>
-          <th class="num">موجودی</th><th class="num">حداقل</th><th>وضعیت</th><th>رهگیری</th>
+          <th>نام کالا</th><th>کد فنی</th>{% if user.can_post_inout %}<th>مکان</th>{% endif %}<th>سریال کالا</th><th>دسته‌بندی</th><th>دسته کالا</th><th>نو/دست دوم</th>
+          <th class="num">موجودی</th><th>رهگیری</th>
         </tr>
       </thead>
       <tbody>
@@ -50,20 +48,22 @@
           <tr>
             <td><a href="{% url 'inventory:item_detail' item.pk %}">{{ item.name }}</a>{% if not item.is_active %} <span class="badge badge-muted">غیرفعال</span>{% endif %}</td>
             <td>{{ item.internal_code }}</td>
-            <td class="small muted">{{ item.manufacturer_model_code|default:"—" }}</td>
-            <td class="num">{{ item.stock|qty }} {{ item.get_unit_display }}</td>
-            <td class="num">{{ item.min_stock|qty }}</td>
+            {% if user.can_post_inout %}<td class="small">{{ item.location|default:"—" }}</td>{% endif %}
+            <td class="small muted">{{ item.serial_number|default:"—" }}</td>
+            <td class="small">{{ item.category.name|default:"—" }}</td>
             <td>
-              {% if item.is_low_stock %}<span class="badge badge-low">کم‌موجود</span>
-              {% else %}<span class="badge badge-ok">موجود</span>{% endif %}
+              {% if item.item_class == "specialized" %}<span class="badge badge-serial">تخصصی</span>
+              {% else %}<span class="badge badge-muted">عمومی</span>{% endif %}
             </td>
+            <td class="small">{{ item.get_condition_display }}{% if item.is_loan %} <span class="badge badge-low" title="امانت از: {{ item.loan_source }}">امانت</span>{% endif %}</td>
+            <td class="num">{{ item.stock|qty }} {{ item.get_unit_display }}</td>
             <td>
               {% if item.is_serial_tracked %}<span class="badge badge-serial">تک‌قطعه‌ای</span>
               {% else %}<span class="badge badge-muted">تعدادی</span>{% endif %}
             </td>
           </tr>
         {% empty %}
-          <tr><td colspan="7" class="table-empty">کالایی با این مشخصات پیدا نشد.</td></tr>
+          <tr><td colspan="{% if user.can_post_inout %}9{% else %}8{% endif %}" class="table-empty">کالایی با این مشخصات پیدا نشد.</td></tr>
         {% endfor %}
       </tbody>
     </table>

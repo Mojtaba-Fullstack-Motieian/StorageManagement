@@ -33,11 +33,13 @@
   </div>
 </div>
 {% if employees and managers %}
-<form method="post" action="{% url 'accounts:transfer' %}" class="card">
+<form method="post" action="{% url 'accounts:transfer' %}" class="card editor-form">
   {% csrf_token %}
   <h2>انتقال کاربر به مدیر میانی</h2>
-  <label>کاربر <select required name="employee">{% for employee in employees %}<option value="{{ employee.pk }}">{{ employee.display_name }} ({{ employee.supervisor|default:"بدون مدیر" }})</option>{% endfor %}</select></label>
-  <label>مدیر جدید <select required name="manager">{% for manager in managers %}<option value="{{ manager.pk }}">{{ manager.display_name }}</option>{% endfor %}</select></label>
+  <div class="editor-fields">
+    <div class="field"><label for="transfer-employee">کاربر</label><select id="transfer-employee" required name="employee">{% for employee in employees %}<option value="{{ employee.pk }}">{{ employee.display_name }} ({{ employee.supervisor|default:"بدون مدیر" }})</option>{% endfor %}</select></div>
+    <div class="field"><label for="transfer-manager">مدیر جدید</label><select id="transfer-manager" required name="manager">{% for manager in managers %}<option value="{{ manager.pk }}">{{ manager.display_name }}</option>{% endfor %}</select></div>
+  </div>
   <button type="submit" class="btn btn-primary">انتقال</button>
 </form>
 {% endif %}

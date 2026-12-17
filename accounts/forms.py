@@ -1,6 +1,6 @@
 """فرم‌های مدیریت کاربران."""
 from django import forms
-from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.forms import PasswordResetForm, UserCreationForm
 
 from .models import Role, User
 
@@ -35,6 +35,9 @@ class UserForm(forms.ModelForm):
             field.widget.attrs.setdefault("class", css)
         if self.instance.pk is None:
             self.fields["password"].required = True
+        else:
+            # مدیر میانی نباید به رمز عبور کاربر زیرمجموعه پس از ایجاد دسترسی داشته باشد
+            self.fields.pop("password", None)
 
     def clean_username(self):
         username = self.cleaned_data["username"].strip()
@@ -53,3 +56,40 @@ class UserForm(forms.ModelForm):
         if commit:
             user.save()
         return user
+
+
+class MyAccountEmailForm(forms.Form):
+    email = forms.EmailField(
+        label="رایانامه (ایمیل)",
+        required=True,
+        widget=forms.EmailInput(attrs={"class": "form-input", "dir": "ltr"}),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        qs = User.objects.filter(email__iexact=email)
+        if self.user and self.user.pk:
+            qs = qs.exclude(pk=self.user.pk)
+        if qs.exists():
+            raise forms.ValidationError("این ایمیل قبلاً برای کاربر دیگری ثبت شده است.")
+        return email
+
+
+class VerifiedEmailPasswordResetForm(PasswordResetForm):
+    """ارسال لینک تغییر/بازیابی رمز عبور فقط برای ایمیل‌های تاییدشده."""
+
+    def get_users(self, email):
+        active_users = User._default_manager.filter(
+            email__iexact=email,
+            is_active=True,
+            email_verified=True,
+        )
+        return (
+            u
+            for u in active_users
+            if u.has_usable_password()
+        )

@@ -1,4 +1,4 @@
-# معماری پروژه — سامانه مدیریت انبار
+﻿# معماری پروژه — سامانه مدیریت انبار
 
 > این فایل «نقشه» پروژه است، نه مستند کامل. هدفش این است که یک عامل هوش مصنوعی
 > **بدون خواندن کل کدبیس** بفهمد هر موضوع کجاست، چه قواعدی شکستنی‌اند و برای هر وظیفه
@@ -19,6 +19,7 @@
 | کاربر سفارشی | `accounts.User` (نقش ثابت روی کاربر) |
 | نقطه ورود | `manage.py` → `config.settings` → `config.urls` |
 | اجرای محلی | `start-server.bat` یا `scripts/start.ps1` روی پورت `8011` |
+| اجرای Docker | `docker-up.bat` یا `docker compose --env-file .env.docker up -d` (راهنما: `DOCKER.md`) |
 | تست | ۵۹ تست روی PostgreSQL واقعی با `scripts/run_tests.py` |
 
 وابستگی‌ها: `requirements.txt` (Django, psycopg, jdatetime, tzdata) و
@@ -65,7 +66,7 @@
 | --- | --- |
 | `inventory/models.py` | تمام مدل‌های دامنه + قیدها + قواعد تغییرناپذیری (جزئیات در بخش ۴) |
 | `inventory/services.py` | **منطق ثبت قطعی**: شماره‌گذاری اتمی، اعتبارسنجی، `post_document` تراکنشی، ساخت `ItemUnit`، نوشتن `StockLedgerEntry` |
-| `inventory/workflow.py` | **گردش درخواست کالا**: `audit`, `event`, `transition`, `route`, `process` (match/purchase/approve/reject/refer/deliver/refresh) |
+| `inventory/workflow.py` | **گردش درخواست کالا**: `audit`, `event`, `transition`, `route`, `send_spec`, `process` (match/purchase/send_spec/confirm_spec/reject_spec/send_approvals/approve/reject/refer/deliver/refresh) |
 | `inventory/views.py` | ویوهای انبار: داشبورد، کالا، اسناد، گزارش‌ها، API قطعه‌ها |
 | `inventory/request_views.py` | ویوهای درخواست/کارتابل/چاپ/اعلان/پروژه/تسک/رویدادها + فرم‌های درون‌فایلی |
 | `inventory/forms.py` | `ItemForm`, `DocumentHeaderForm`, `DocumentLineForm`, `DocumentLineFormSet`, فیلد تاریخ شمسی |
@@ -113,18 +114,25 @@
 | --- | --- | --- |
 | تغییر موجودی/ثبت سند/قواعد انبار | `inventory/services.py`, `inventory/models.py` (بخش `Document*`, `ItemBalance`, `StockLedgerEntry`) | کل `views.py` |
 | افزودن/تغییر فیلد کالا | `inventory/models.py` (`Item`), `inventory/forms.py` (`ItemForm`), `templates/inventory/item_form.html`, `inventory/migrations/` | `workflow.py` |
+| تغییر واحدهای شمارش | `inventory/models.py` (`Unit`), `inventory/forms.py` (`UnitForm`, `ItemForm`), `inventory/views.py` (`units`), `templates/inventory/unit_form.html` | `workflow.py` |
 | تغییر فرم سند یا ردیف‌ها | `inventory/forms.py` (`Document*`), `inventory/views.py` (`document_create/edit/confirm`), `static/js/document_form.js`, `templates/inventory/document_form.html` | `request_views.py` |
 | تغییر گردش تأیید درخواست | `inventory/workflow.py`, `inventory/request_views.py` (`fields_for`, `detail`, `queue`), `inventory/models.py` (`GoodsRequest`, `RequestStatus`) | `services.py` (مگر ثبت خروج) |
 | تغییر کارتابل/فهرست‌ها | `inventory/request_views.py` (`queue`, `line_scope`, `approvals`) + قالب `workflow_list.html` | مدل‌ها |
+| جست‌وجوی پیشرفته کالا | `inventory/search.py`, `templates/inventory/item_search.html`, `inventory/tests/test_item_search.py` | گردش درخواست |
 | تغییر نقش‌ها/دسترسی | `accounts/models.py`, `inventory/decorators.py`, `inventory/context_processors.py`, تست `test_permissions.py` | قالب‌ها |
 | تغییر امضا/چاپ فرم | `accounts/signatures.py`, `inventory/request_views.py` (`signature_slots`, `print_case`), `templates/inventory/request_print.html` | `services.py` |
 | تغییر تاریخ شمسی | `inventory/jalali.py`, `inventory/forms.py` (`JalaliDateField`), فیلتر `wms_extras.jalali` | — |
 | تغییر گزارش‌ها | `inventory/views.py` (`report_stock`, `report_movements`), `inventory/request_views.py` (`events`) | `workflow.py` |
+| امانت، نصب پروژه و مرجوعی | `inventory/return_views.py`, `inventory/models.py` (`GoodsReturn`, `RequestPurpose`), `inventory/services.py` (`post_document`) | فرم سند عمومی |
 | تغییر منو/چیدمان | `inventory/context_processors.py`, `templates/base.html`, `static/css/app.css` | — |
 | تغییر راه‌اندازی/تست/DB | `scripts/*`, `config/settings.py`, `requirements*.txt` | کد دامنه |
 | افزودن مسیر جدید | `inventory/urls.py` یا `accounts/urls.py` + ویو + قالب | — |
 
 **ترتیب مطالعهٔ پیشنهادی برای هر وظیفهٔ دامنه‌ای:** `models.py` → `services.py`/`workflow.py` → ویو مربوطه → قالب → تست مربوطه.
+
+نوع استفاده برای هر قلم درخواست جدید الزامی است؛ درخواست‌های قدیمی با نوع استفاده نامشخص باقی می‌مانند. مرجوعی ابتدا در انتظار دریافت انبار است و مقدار آن از سهم قابل مرجوعی همان تحویل کسر می‌شود. تأیید انباردار در یک تراکنش سند ورود مرتبط با سند خروج را با `post_document` قطعی می‌کند؛ برای کالای سریال‌دار همان قطعه‌های تحویل‌شده به انبار بازمی‌گردند.
+
+فیلد قدیمی `Item.min_stock` فقط برای حفظ داده‌های قبلی در پایگاه داده نگهداری می‌شود و در فرم‌ها، گزارش‌ها یا منطق موجودی کاربردی ندارد.
 
 ---
 
@@ -134,7 +142,9 @@
 
 | مدل | نکتهٔ کلیدی |
 | --- | --- |
-| `Item` | کالا؛ `internal_code` یکتا؛ `tracking_mode` = `bulk` یا `serial`؛ `approval_policy` = `none`/`middle`/`both`؛ `policy_version` |
+| `Category` | دسته‌بندی درختی با `parent` اختیاری و نام یکتا؛ فیلتر شاخه فقط در فرم بررسی انباردار است و در درخواست ذخیره نمی‌شود. |
+| `Unit` | واحد شمارش که انباردار تعریف می‌کند؛ `name` یکتا؛ `code` خودکار؛ `allow_decimal` (اجازهٔ مقدار اعشاری یا فقط صحیح)؛ «عدد» و «متر» از پیش تعریف شده‌اند؛ همه‌جا فقط از این فهرست انتخاب می‌شود |
+| `Item` | کالا؛ `internal_code` = **کد فنی** یکتا (ورود انباردار)؛ `serial_number` یکتا و **خودکار** (`ITM-{pk:06d}`)؛ `category`؛ `unit` = کدِ `Unit`؛ `location` = مکان کالا (متن آزاد فارسی/انگلیسی، فقط انباردار می‌بیند)؛ `condition` = `new`/`used` (نو/دست دوم، انتخاب انباردار، پیش‌فرض `new`)؛ `is_loan` (امانت است؟) و `loan_source` (امانت از کجا؛ با `is_loan` الزامی)؛ `item_class` = `specialized`/`general`؛ `specifications` (متن بدون محدودیت)؛ `tracking_mode` = `bulk`/`serial`؛ `approval_policy` = `none`/`middle`/`both`؛ `policy_version` |
 | `ItemBalance` | یک‌به‌یک با `Item`؛ **تنها منبع موجودی**؛ قید DB `quantity >= 0` |
 | `ItemUnit` | قطعهٔ فیزیکی کالای سریال‌دار؛ `internal_id` یکتا؛ `status` = `in_stock`/`issued` |
 | `Document` | سرصفحهٔ سند؛ `doc_type` = `opening`/`receipt`/`issue`/`adjustment`؛ `status` = `draft`/`posted`؛ `submission_token` یکتا |
@@ -142,7 +152,8 @@
 | `DocumentLineUnit` | اتصال قلم به قطعه‌ها (ورود: `serial_number`؛ خروج: `unit`) |
 | `StockLedgerEntry` | دفتر گردش تغییرناپذیر؛ `quantity_delta` + `balance_after` |
 | `DocumentSequence` | شمارندهٔ شمارهٔ سند به تفکیک نوع (قفل ردیف) |
-| `GoodsRequest` | یک قلم درخواست؛ `status` (`RequestStatus`)؛ `revision`؛ `policy`/`policy_version` |
+| `GoodsRequest` | یک قلم درخواست؛ `status` (`RequestStatus`)؛ `revision`؛ `policy`/`policy_version`؛ `spec_text`/`requester_note`/`spec_round` (تبادل مشخصات با متقاضی)؛ `needed_to` (تاریخ نیاز، شمسی در ورودی/نمایش) و `needed_from` برای حفظ داده‌های قدیمی؛ `available_quantity`/`shortfall_quantity` (تفکیک تأمین از موجودی و خرید مابقی) |
+| `ItemImage` | تصویر کالا؛ `item` (چند تصویر برای هر کالا)؛ `image` (فایل در `MEDIA_ROOT`)؛ `uploaded_by`؛ `created_at`؛ فقط انباردار ثبت/حذف می‌کند و فقط انباردار و مدیرعامل می‌بینند |
 | `RequestCase` | پروندهٔ درخواست چندقلمی؛ `project`/`task`/`explanation` |
 | `Project` / `Task` | پروژهٔ CEO و تسکِ مدیر میانی؛ `Task` یکتا در هر پروژه |
 | `AuditEvent` | رویداد تغییرناپذیر؛ `kind`, `record`, `details(JSON)`, `signature_png`, `signed_name`, `visible` |
@@ -163,35 +174,74 @@
 11. **`policy_version` کالا** با تغییر `approval_policy` یا `is_active` در `item_edit` یک واحد بالا می‌رود؛ درخواستِ با نسخهٔ قدیمی باید دوباره مسیریابی شود.
 12. **`submission_token`** از ارسال دوبارهٔ فرم سند جلوگیری می‌کند (idempotency).
 13. **`post_document` دوباره‌فراخوانی روی سند posted بی‌اثر است.**
+14. **هر کالا کد فنی یکتا دارد** (`Item.internal_code`؛ ورودی انباردار) **و سریال خودکار سامانه** (`Item.serial_number`؛ در `Item.save` بعد از اولین ذخیره ست می‌شود، `ITM-{pk:06d}`).
+15. **هر کالا در یک `Category` قرار می‌گیرد** و `item_class` آن `specialized` یا `general` است؛ برای کالای تخصصی مشخصات کامل در فرم و کد مدل سازنده در اعتبارسنجی مدل الزامی است.
+16. **کالای تخصصی پیش از ارسال برای مجوز، باید تأیید مشخصات توسط متقاضی را بگیرد** (وضعیت `spec_review` → `spec_confirmed`)، وگرنه `send_approvals` خطا می‌دهد.
+17. **تفکیک تأمین جزئی:** اگر انباردار کالایی را با موجودیِ مثبت ولی کمتر از مقدار درخواستی وصل کند، وضعیت `split_review` می‌شود و پیشنهاد «تأمین `available_quantity` از موجودی + خرید `shortfall_quantity`» برای تأیید متقاضی ارسال می‌شود؛ با تأیید متقاضی (`split_confirmed`) و سپس `send_approvals`، قلم موجودی مسیریابی و یک قلم خرید جداگانه (`purchase=True`) در همان پرونده ساخته می‌شود تا مدیر هر دو را جداگانه تأیید کند. اگر موجودی صفر باشد این تفکیک انجام نمی‌شود و مسیر عادی/خرید طی می‌شود.
+18. **واحد شمارش آزاد نیست:** `GoodsRequest.requested_unit` و `Item.unit` فقط از فهرست `Unit` انتخاب می‌شوند (فرم‌های `RequestForm`/`ItemForm` به‌صورت انتخابگر)؛ متن دلخواه پذیرفته نمی‌شود.
+19. **مکان کالا فقط برای انباردار:** `Item.location` متن آزاد (فارسی/انگلیسی با یا بدون عدد) است؛ در فرم کالا فقط انباردار آن را ویرایش می‌کند و در `item_detail`/`item_list` فقط برای `user.can_post_inout` (انباردار) نمایش داده می‌شود و برای مدیرعامل/سایر نقش‌ها پنهان است.
+20. **بازه نیاز و تاریخ شمسی:** هر قلم دو تاریخ `needed_from`/`needed_to` دارد و `needed_to` باید اکیداً بعد از `needed_from` باشد (اعتبارسنجی `RequestForm.clean`). ورودی این تاریخ‌ها و نمایش تاریخ‌های درخواست (ثبت/تاریخچه/اعلان/چاپ) شمسی است؛ ذخیره در DB میلادی (`DateField`) و تبدیل با `inventory/jalali.py` و فیلتر قالب `jalali`.
+21. **اعشاری/صحیح بودن واحد:** هر `Unit` فیلد `allow_decimal` دارد؛ اگر خاموش باشد مقدار باید عدد صحیح باشد. این قاعده در `RequestForm.clean`، `DocumentLineForm.clean`، `workflow.process` (match/purchase) و `services.collect_draft_errors` اعمال می‌شود (کمکی: `unit_allows_decimal`).
+22. **وضعیت نو/دست دوم کالا:** هر `Item` فیلد دوتایی `condition` (`ItemCondition`: `new`=نو، `used`=دست دوم) دارد که فقط انباردار در فرم کالا تعیین می‌کند (پیش‌فرض `new`). هنگام تطبیق کالا با درخواست، وضعیت کالای تأمینی برای درخواست‌کننده نمایش داده می‌شود: صفحهٔ قلم (`workflow_detail`)، فهرست پرونده (`request_case`) و فرم چاپ (`request_print`).
+23. **کالای امانی:** هر `Item` فیلد `is_loan` (امانت است؟) و متن `loan_source` (امانت از کجا) دارد؛ فقط انباردار در فرم کالا تعیین می‌کند و اگر `is_loan` روشن باشد `loan_source` الزامی است (`ItemForm.clean`؛ در غیر این صورت پاک می‌شود). وضعیت امانت و منبع آن برای درخواست‌کننده و تأییدکنندگان در `workflow_detail`، `request_case` و `request_print` نمایش داده می‌شود.
+24. **تصاویر کالا (محرمانه):** `ItemImage` (چند تصویر برای هر کالا)؛ فقط انباردار بارگذاری و حذف می‌کند (`/items/<pk>/images/`، `item_image_upload`/`item_image_delete`) و دیدن آن‌ها فقط برای انباردار و مدیرعامل مجاز است (`item_images` و `item_image_file` با `stock_required`). فایل‌ها در `MEDIA_ROOT` ذخیره می‌شوند ولی هرگز از مسیر استاتیک سرو نمی‌شوند؛ دانلود از ویو کنترل‌شدهٔ `item_image_file` با `FileResponse` انجام می‌شود. فرمت‌های مجاز jpg/jpeg/png/webp/gif و سقف هر فایل ۱۰ مگابایت است.
 
 ---
 
 ## ۵. گردش درخواست کالا (ماشین وضعیت)
 
-وضعیت‌ها (`RequestStatus`): `new` → `route` → `middle` → `ceo` → `ready` → `delivered`؛
-انشعاب‌ها: `rejected`، `purchased`.
+وضعیت‌ها (`RequestStatus`): `new`، `route`، `spec_draft`، `spec_review`، `spec_rejected`،
+`spec_confirmed`، `split_review`، `split_rejected`، `split_confirmed`،
+`purchase_middle`، `middle`، `ceo`، `ready`، `delivered`؛
+پایان‌ها: `rejected`، `purchased`.
 
 ```
-employee: ثبت درخواست (RequestCase + GoodsRequest[])
-        │  (امضا اجباری؛ پروژه و تسک اجباری)
+employee: ثبت درخواست (RequestCase + GoodsRequest[])   (امضا اجباری؛ پروژه و تسک اجباری)
         ▼
-      new ──(storekeeper: match)──► middle ──(middle approve)──► ready ──(storekeeper deliver)──► delivered
-        │                              │
-        │                              └─(policy=both یا purchase)──► ceo ──(ceo approve)──► ready / purchased
-        │
-        ├─(storekeeper: purchase)──► middle ──► ceo ──► purchased
-        └─(بدون مسیر کامل)────────► route  (نیازمند تعیین مسیر)
+      new
+        ├─(storekeeper: match، کالای عمومی)──► middle ──(middle approve)──► ready ──(deliver)──► delivered
+        │                                          └─(policy=both)──► ceo ──(ceo approve)──► ready
+        ├─(storekeeper: match، کالای تخصصی)──► spec_review ──(requester confirm)──► spec_confirmed
+        │                                          │                                    │
+        │                                          └─(requester reject)──► spec_rejected │
+        │                     (storekeeper: match دوباره یا purchase) ◄───────────────┘
+        │   spec_confirmed ──(keeper: send_approvals؛ موجودی کافی)──► middle → ceo → ready
+        │   spec_confirmed ──(keeper: send_approvals؛ موجودی ناکافی)──► split_review
+        ├─(storekeeper: match، کالای عمومی با موجودی ناکافی)──► split_review
+        │        split_review ──(requester confirm_split)──► split_confirmed ──(keeper: send_approvals)──►
+        │              قلم موجودی → middle/ceo/ready  +  قلم خرید جداگانه → purchase_middle → ceo → purchased (بدون رفت‌وبرگشت مشخصات)
+        │        split_review ──(requester reject_split)──► split_rejected ──(keeper: match دوباره)──► split_review
+        ├─(storekeeper: purchase)──► purchase_middle ──(middle approve)──► spec_draft
+        │                    spec_draft ──(keeper: send_spec)──► spec_review ◄─► spec_rejected (رفت‌وبرگشت با متقاضی)
+        │                    spec_confirmed ──(keeper: send_approvals)──► middle → ceo → purchased
+        └─(بدون مسیر کامل)──► route  (نیازمند تعیین مسیر / جایگزینی تأییدکننده)
 ```
+
+قواعد کلیدی جریان جدید:
+
+- **کالای تخصصی**: `match` بلافاصله `item.specifications` را با وضعیت `spec_review` برای متقاضی می‌فرستد؛ تا متقاضی `confirm_spec` نکند، انباردار نمی‌تواند برای مجوز بفرستد.
+- **رد مشخصات** (`reject_spec` + `requester_note`): وضعیت `spec_rejected` می‌شود و به انبار برمی‌گردد؛ انباردار می‌تواند کالای دیگری `match` کند، مشخصات جدید بفرستد، یا `purchase` کند.
+- **درخواست خرید**: ابتدا `purchase_middle` (تأیید مدیر میانی)، سپس رفت‌وبرگشت مشخصات (`spec_draft`/`spec_review`/`spec_rejected`)، و در پایان `send_approvals` → مدیر میانی → مدیرعامل → `purchased`. سلسله‌مراتب همیشه میانی→عامل رعایت می‌شود.
+- **مسیر تأیید از خود کالا**: برای درخواست غیرخرید، `policy` از `Item.approval_policy` خوانده می‌شود و انباردار گزینهٔ انتخاب مجوز را نمی‌بیند. اگر `approval_policy` کالا تعیین نشده باشد، `match`/`send_approvals` خطا می‌دهد و باید ابتدا در صفحهٔ ویرایش کالا تنظیم شود.
+- **ثبت رفت‌وبرگشت**: هر مرحله به‌صورت `AuditEvent` (`matched`, `spec_sent`, `spec_confirmed`, `spec_rejected`) ثبت و در فرم چاپی (`spec_history`) نمایش داده می‌شود.
+- **تفکیک تأمین جزئی**: اگر موجودی کالای انتخابی مثبت ولی کمتر از مقدار درخواستی باشد، `split_review` ساخته می‌شود (`available_quantity` + `shortfall_quantity`) و برای تأیید متقاضی می‌رود. با `confirm_split` و سپس `send_approvals`، قلم موجودی مسیریابی می‌شود و قلم خرید مابقی به‌صورت یک `GoodsRequest` جداگانه (`purchase=True`) در همان پرونده ساخته می‌شود؛ بنابراین مدیر قلم موجودی و قلم خرید را **جداگانه** تأیید/رد می‌کند. `reject_split` + `requester_note` وضعیت را `split_rejected` می‌کند تا انباردار کالای دیگری را وصل کند.
+- **دسترسی انباردار در مراحل تأیید**: انباردار فقط در `new`/`route`/`spec_rejected`/`split_rejected` می‌تواند `match`/`purchase` کند. در `middle`/`ceo`/`ready` دیگر اکشن «بررسی و ارسال/خرید» ندارد؛ تنها اگر تأییدکنندهٔ مرحله غایب یا غیرفعال باشد، اکشن «ارجاع مجدد» (`refer`) نمایش داده می‌شود تا درخواست معلق نماند.
 
 ### اقدام‌ها در `workflow.process(pk, actor, action, data)`
 
 | action | چه کسی | اثر |
 | --- | --- | --- |
-| `match` | انباردار | اتصال کالا + انتخاب `policy`؛ مسیریابی |
-| `purchase` | انباردار | تبدیل به خرید؛ همیشه `policy=both`؛ نیاز به دلیل |
-| `approve` | مدیر میانی/مدیرعاملِ همان مرحله | رفتن به مرحلهٔ بعد یا `ready`/`purchased` |
+| `match` | انباردار | اتصال کالا؛ `policy` از `Item.approval_policy` خوانده می‌شود (نه انتخاب انباردار)؛ کالای عمومی → مسیریابی، کالای تخصصی → `spec_review` |
+| `purchase` | انباردار | تبدیل به خرید؛ همیشه `policy=both`؛ نیاز به دلیل؛ → `purchase_middle` |
+| `send_spec` | انباردار | ارسال/بازفرست مشخصات پیشنهادی خرید به متقاضی (`spec_draft`/`spec_rejected` → `spec_review`) |
+| `confirm_spec` | متقاضی | تأیید مشخصات ارسالی انبار → `spec_confirmed` |
+| `reject_spec` | متقاضی | رد مشخصات + `requester_note` → `spec_rejected` |
+| `confirm_split` | متقاضی | تأیید پیشنهاد تأمین جزئی → `split_confirmed` |
+| `reject_split` | متقاضی | رد پیشنهاد + `requester_note` → `split_rejected` (انباردار کالای دیگری وصل می‌کند) |
+| `send_approvals` | انباردار | از `spec_confirmed`: اگر موجودی ناکافی باشد `split_review` می‌سازد، وگرنه مسیریابی؛ از `split_confirmed`: قلم موجودی را مسیریابی و قلم خرید مابقی را جداگانه می‌سازد. `policy` از `Item.approval_policy` (خرید همیشه `both`) |
+| `approve` | مدیر میانی/مدیرعاملِ همان مرحله | `purchase_middle` با کالای مشخص (قلم خرید تفکیک‌شده) → `ceo` یا مستقیم `purchased`؛ `purchase_middle` عمومی (بدون کالا) → `spec_draft`؛ `middle` → `ceo` یا `ready`؛ `ceo` → `ready`/`purchased` |
 | `reject` | همان تأییدکننده | `rejected` + دلیل اجباری |
-| `refer` | انباردار | ارجاع مجدد (فقط از `route`/`middle`/`ceo`) |
+| `refer` | انباردار | ارجاع مجدد (فقط از `route`/`middle`/`ceo` و در رابط فقط وقتی تأییدکنندهٔ مرحله غایب/غیرفعال است) |
 | `deliver` | انباردار | ساخت سند `issue` + `post_document` اتمی → `delivered` |
 | `refresh` | انباردار | بازبینی نسخهٔ سیاست کالا بدون تحویل |
 
@@ -202,6 +252,7 @@ employee: ثبت درخواست (RequestCase + GoodsRequest[])
 - `event()` یک `AuditEvent` می‌سازد و در صورت `visible` اعلان‌ها را برای ذی‌نفعان (`requester`, `middle`, `ceo`, انبارداران) می‌سازد.
 - امضای هر اقدام از `actor.signature_png` snapshot می‌شود؛ بدون امضا `ValidationError`.
 - `signature_slots()` در `request_views.py` امضاها را به چهار جای فرم چاپی (متقاضی/سرپرست اجرایی/مدیرعامل/انباردار) نگاشت می‌کند.
+- متن تبادل مشخصات در `GoodsRequest.spec_text`/`requester_note`/`spec_round` و رویدادهای `spec_sent`/`spec_confirmed`/`spec_rejected` در `AuditEvent` نگه داشته می‌شود و در قالب چاپی `spec_history` نمایش داده می‌شود.
 
 ---
 
@@ -265,6 +316,10 @@ employee: ثبت درخواست (RequestCase + GoodsRequest[])
 | `/items/<pk>/` | `item_detail` | `views.item_detail` |
 | `/items/<pk>/edit/` | `item_edit` | `views.item_edit` |
 | `/items/<pk>/units.json` | `item_units_api` | `views.item_units_api` |
+| `/categories/` | `categories` | `views.categories` (فهرست + ساخت دسته) |
+| `/categories/<pk>/` | `category_edit` | `views.categories` (ویرایش دسته) |
+| `/units/` | `units` | `views.units` (فهرست + ساخت واحد شمارش) |
+| `/units/<pk>/` | `unit_edit` | `views.units` (ویرایش واحد) |
 | `/documents/` | `document_list` | `views.document_list` |
 | `/documents/new/<slug>/` | `document_create` | `views.document_create` (`issue` → redirect) |
 | `/documents/<pk>/` | `document_detail` | `views.document_detail` |
@@ -306,6 +361,8 @@ employee: ثبت درخواست (RequestCase + GoodsRequest[])
 | `dashboard` / `stock_dashboard` | `inventory/dashboard.html` |
 | `legacy_role` (نقش حل‌نشده) | `inventory/legacy_role.html` |
 | `item_list` / `item_detail` / `item_create|edit` | `inventory/item_list.html` / `item_detail.html` / `item_form.html` |
+| `categories` | `inventory/category_form.html` |
+| `units` | `inventory/unit_form.html` |
 | `document_list` | `inventory/document_list.html` |
 | `document_create|edit` | `inventory/document_form.html` (+ `_line_form.html`) |
 | `document_detail` / `document_confirm` | `inventory/document_detail.html` / `document_confirm.html` |
@@ -355,6 +412,7 @@ employee: ثبت درخواست (RequestCase + GoodsRequest[])
 | `inventory/0004_*` | `AuditEvent.signature_png`, `signed_name`, ... |
 | `inventory/0005_backfill_request_cases` | پرکردن `RequestCase` برای دادهٔ قدیمی |
 | `inventory/0006_*` | `Project.code`, `Task`, `RequestCase.project/task` |
+| `inventory/0007_*` | `Category`، فیلدهای کالا (`category`, `item_class`, `specifications`, `serial_number`) + پرکردن سریال کالاهای موجود، فیلدهای تبادل مشخصات در `GoodsRequest`، گسترش `RequestStatus` |
 | `accounts/0001..0003` | کاربر سفارشی، `supervisor`/نقش‌ها، `signature_png` |
 
 قواعد:
@@ -393,6 +451,14 @@ employee: ثبت درخواست (RequestCase + GoodsRequest[])
 
 **افزودن فیلد به کالا:** `Item` → `makemigrations` → `ItemForm.fields/labels` →
 `templates/inventory/item_form.html` (اگر لازم) → `item_detail/list` → تست `test_views`.
+
+**افزودن دسته/طبقه‌بندی کالا:** `Category`/`Item.item_class` در `models.py` →
+`inventory/forms.py` (`CategoryForm`, `ItemForm`) → `views.categories` + مسیر در `urls.py` →
+قالب `category_form.html` → لینک در `context_processors.navigation` → تست `test_workflow`.
+
+**تغییر گردش تبادل مشخصات:** `inventory/workflow.py` (`send_spec`/`confirm_spec`/`reject_spec`/`send_approvals`) →
+`request_views.fields_for`/`queue`/`route_issues`/`signature_slots` → قالب‌های `workflow_detail.html` و
+`request_print.html` (`spec_history`) → تست `test_workflow`.
 
 **افزودن نوع سند جدید:** `DocumentType` + `DOCUMENT_NUMBER_PREFIX` → `DOC_TYPE_SLUGS` در `views.py` →
 `DocumentHeaderForm` (فیلدهای اختصاصی) → `DocumentLineForm` (جهت/سریال) → `signed_quantity` →

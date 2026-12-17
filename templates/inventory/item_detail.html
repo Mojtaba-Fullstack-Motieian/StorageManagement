@@ -6,7 +6,7 @@
   <div>
     <h1>{{ item.name }}</h1>
     <div class="subtitle">
-      کد داخلی: {{ item.internal_code }}
+      کد فنی: {{ item.internal_code }} — سریال کالا: {{ item.serial_number|default:"—" }}
       {% if item.manufacturer_model_code %} — کد مدل سازنده: {{ item.manufacturer_model_code }}{% endif %}
     </div>
   </div>
@@ -15,6 +15,7 @@
       <a class="btn btn-ghost" href="{% url 'inventory:item_edit' item.pk %}">ویرایش کالا</a>
     {% endif %}
     <a class="btn btn-ghost" href="{% url 'inventory:report_movements' %}?item={{ item.pk }}">گزارش گردش</a>
+    <a class="btn btn-ghost" href="{% url 'inventory:item_images' item.pk %}">تصاویر کالا{% if item.images.count %} ({{ item.images.count }}){% endif %}</a>
   </div>
 </div>
 
@@ -22,19 +23,34 @@
   <div class="card">
     <h2>مشخصات</h2>
     <dl class="detail-list">
+      <div><dt>دسته‌بندی</dt><dd>{{ item.category.name|default:"—" }}</dd></div>
+      <div><dt>دسته کالا</dt>
+        <dd>
+          {% if item.item_class == "specialized" %}<span class="badge badge-serial">تخصصی</span>
+          {% else %}<span class="badge badge-muted">عمومی</span>{% endif %}
+        </dd>
+      </div>
+      <div><dt>وضعیت کالا (نو/دست دوم)</dt><dd>{{ item.get_condition_display }}</dd></div>
+      <div><dt>امانت</dt>
+        <dd>
+          {% if item.is_loan %}<span class="badge badge-low">امانت</span> — امانت از: {{ item.loan_source }}{% else %}<span class="badge badge-muted">امانت نیست</span>{% endif %}
+        </dd>
+      </div>
+      <div><dt>سریال کالا (خودکار)</dt><dd>{{ item.serial_number|default:"—" }}</dd></div>
       <div><dt>واحد شمارش</dt><dd>{{ item.get_unit_display }}</dd></div>
+      {% if user.can_post_inout %}<div><dt>مکان کالا</dt><dd>{{ item.location|default:"—" }}</dd></div>{% endif %}
       <div><dt>حالت رهگیری</dt>
         <dd>
           {% if item.is_serial_tracked %}<span class="badge badge-serial">رهگیری تک‌قطعه‌ای</span>
           {% else %}<span class="badge badge-muted">تعدادی</span>{% endif %}
         </dd>
       </div>
-      <div><dt>حداقل موجودی</dt><dd>{{ item.min_stock|qty }}</dd></div>
       <div><dt>وضعیت کالا</dt>
         <dd>{% if item.is_active %}<span class="badge badge-ok">فعال</span>{% else %}<span class="badge badge-muted">غیرفعال</span>{% endif %}</dd>
       </div>
       <div><dt>ثبت‌کننده</dt><dd>{{ item.created_by.display_name|default:"—" }}</dd></div>
       <div><dt>توضیحات</dt><dd>{{ item.note|default:"—" }}</dd></div>
+      <div><dt>مشخصات کامل کالا</dt><dd class="spec-text">{{ item.specifications|linebreaksbr|default:"—" }}</dd></div>
     </dl>
   </div>
 
@@ -42,10 +58,6 @@
     <h2>موجودی</h2>
     <div class="stat">
       <div class="stat-value">{{ item.stock|qty }} {{ item.get_unit_display }}</div>
-      <div class="stat-label">
-        {% if item.is_low_stock %}<span class="badge badge-low">کم‌موجود</span> (زیر یا برابر حداقل موجودی)
-        {% else %}<span class="badge badge-ok">بالای حداقل موجودی</span>{% endif %}
-      </div>
     </div>
     <p class="help-text mt-0">
       موجودی به‌صورت مستقیم از فرم کالا قابل ویرایش نیست؛ هر تغییر فقط با سند قطعی ثبت می‌شود

@@ -1,12 +1,16 @@
 """نمایش‌های ورود و مدیریت کاربران."""
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core import signing
 from django.core.exceptions import PermissionDenied
+from django.core.mail import send_mail
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
-from .forms import UserForm
+from .forms import MyAccountEmailForm, UserForm
 from .models import Role, User
 from inventory.workflow import audit
 
@@ -83,3 +87,78 @@ def transfer(request):
     employee.save(update_fields=["supervisor"])
     audit(request.user, "supervisor_changed", f"USER-{employee.pk}", details={"before": before, "after": manager.pk})
     return redirect("accounts:user_list")
+
+
+EMAIL_VERIFY_SALT = "accounts.email_verify"
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def my_account(request):
+    user = request.user
+    form = MyAccountEmailForm(
+        request.POST or None,
+        user=user,
+        initial={"email": user.email},
+    )
+    if request.method == "POST" and form.is_valid():
+        new_email = form.cleaned_data["email"]
+        if new_email != (user.email or "").lower() or not user.email_verified:
+            user.email = new_email
+            user.email_verified = False
+            user.save(update_fields=["email", "email_verified"])
+            token = signing.dumps(
+                {"uid": user.pk, "email": new_email},
+                salt=EMAIL_VERIFY_SALT,
+            )
+            verify_url = request.build_absolute_uri(
+                reverse("accounts:verify_email", args=[token])
+            )
+            send_mail(
+                subject="تایید ایمیل حساب کاربری انبار",
+                message=(
+                    f"سلام {user.display_name}،\n\n"
+                    "برای تایید ایمیل خود در سامانه انبار روی لینک زیر کلیک کنید:\n"
+                    f"{verify_url}\n\n"
+                    "این لینک تا ۲۴ ساعت معتبر است."
+                ),
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[new_email],
+                fail_silently=False,
+            )
+            messages.success(
+                request,
+                f"لینک تایید به ایمیل «{new_email}» ارسال شد. لطفاً ایمیل خود را بررسی کنید.",
+            )
+        else:
+            messages.info(request, "این ایمیل قبلاً تایید شده است.")
+        return redirect("accounts:my_account")
+
+    return render(request, "accounts/my_account.html", {"form": form})
+
+
+@login_required
+def verify_email(request, token):
+    try:
+        data = signing.loads(token, salt=EMAIL_VERIFY_SALT, max_age=86400)
+    except signing.SignatureExpired:
+        messages.error(request, "لینک تایید ایمیل منقضی شده است. لطفاً دوباره درخواست دهید.")
+        return redirect("accounts:my_account")
+    except signing.BadSignature:
+        messages.error(request, "لینک تایید ایمیل نامعتبر است.")
+        return redirect("accounts:my_account")
+
+    if data.get("uid") != request.user.pk:
+        messages.error(request, "این لینک متعلق به حساب کاربری دیگری است.")
+        return redirect("accounts:my_account")
+
+    email = (data.get("email") or "").lower()
+    if email != (request.user.email or "").lower():
+        messages.error(request, "ایمیل شما تغییر کرده است؛ لطفاً دوباره لینک تایید بگیرید.")
+        return redirect("accounts:my_account")
+
+    if not request.user.email_verified:
+        request.user.email_verified = True
+        request.user.save(update_fields=["email_verified"])
+    messages.success(request, "ایمیل شما با موفقیت تایید شد.")
+    return redirect("accounts:my_account")

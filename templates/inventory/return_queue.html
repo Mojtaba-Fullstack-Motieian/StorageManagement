@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}درخواست‌های مرجوعی{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>درخواست‌های مرجوعی</h1><p class="subtitle">پس از دریافت کالا، مرجوعی را تأیید کنید تا موجودی انبار به‌روزرسانی شود.</p></div><a class="btn" href="{% url 'inventory:holdings' %}?scope=warehouse">کالاهای تحویلی</a></div>
+<div class="card queue-card"><div class="table-wrap"><table class="data queue-table">
+  <thead><tr><th>شماره</th><th>کالا</th><th>تحویل‌دهنده</th><th>نوع استفاده</th><th>مقدار</th><th>قطعات</th><th>دلیل</th><th>زمان درخواست</th><th>عملیات</th></tr></thead>
+  <tbody>{% for row in rows %}<tr><td>RET-{{ row.pk }}</td><td>{{ row.goods_request.item.name }}</td><td>{{ row.goods_request.requester.display_name }}</td><td>{{ row.goods_request.get_purpose_display|default:"مشخص نشده" }}</td><td>{{ row.quantity }} {{ row.goods_request.item.get_unit_display }}</td><td>{% for unit in row.units.all %}{{ unit }}{% if not forloop.last %}، {% endif %}{% empty %}—{% endfor %}</td><td>{{ row.reason|default:"—" }}</td><td>{{ row.created_at|jalali }}</td><td><form method="post" action="{% url 'inventory:return_approve' row.pk %}">{% csrf_token %}<button class="btn btn-primary btn-sm" type="submit">تأیید دریافت</button></form></td></tr>{% empty %}<tr><td colspan="9" class="table-empty">درخواست مرجوعی در انتظار بررسی وجود ندارد.</td></tr>{% endfor %}</tbody>
+</table></div></div>
+{% endblock %}

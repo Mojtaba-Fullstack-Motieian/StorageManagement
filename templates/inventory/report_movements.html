@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% load wms_extras %}
+{% load static wms_extras %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.css' %}">{% endblock %}
 {% block title %}گزارش گردش کالا{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -16,7 +17,7 @@
 </div>
 
 <div class="card">
-  <form method="get" class="filters">
+  <form method="get" class="filters editor-form">
     <div class="field">
       <label for="q">جست‌وجو</label>
       <input type="search" id="q" name="q" value="{{ selected.q }}" class="form-input" placeholder="کالا، شماره سند، شناسه یا سریال قطعه">
@@ -41,11 +42,11 @@
     </div>
     <div class="field">
       <label for="from">از تاریخ (شمسی)</label>
-      <input type="text" id="from" name="from" value="{{ selected.from }}" class="form-input" placeholder="1403/01/01" dir="ltr">
+      <input type="text" id="from" name="from" value="{{ selected.from }}" class="form-input jalali-date" placeholder="1403/01/01" dir="ltr">
     </div>
     <div class="field">
       <label for="to">تا تاریخ (شمسی)</label>
-      <input type="text" id="to" name="to" value="{{ selected.to }}" class="form-input" placeholder="1403/12/29" dir="ltr">
+      <input type="text" id="to" name="to" value="{{ selected.to }}" class="form-input jalali-date" placeholder="1403/12/29" dir="ltr">
     </div>
     <div><button type="submit" class="btn btn-primary">اعمال فیلتر</button></div>
   </form>
@@ -83,3 +84,4 @@
   {% include "partials/_pagination.html" with page_obj=page_obj querystring=querystring %}
 </div>
 {% endblock %}
+{% block extra_scripts %}<script src="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.js' %}"></script><script src="{% static 'js/form_dates.js' %}"></script>{% endblock %}

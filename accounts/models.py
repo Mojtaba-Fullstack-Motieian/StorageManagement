@@ -1,6 +1,8 @@
 """کاربران سامانه و نقش‌های دسترسی."""
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import Q
 
 
 class Role(models.TextChoices):
@@ -19,6 +21,7 @@ class User(AbstractUser):
         "نقش", max_length=20, choices=Role.choices, default=Role.VIEWER
     )
     phone = models.CharField("تلفن", max_length=20, blank=True)
+    email_verified = models.BooleanField("تایید ایمیل", default=False)
     signature_png = models.BinaryField(null=True, editable=False)
     supervisor = models.ForeignKey(
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="subordinates"
@@ -27,6 +30,24 @@ class User(AbstractUser):
     class Meta:
         verbose_name = "کاربر"
         verbose_name_plural = "کاربران"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["role"],
+                condition=Q(role="ceo", is_active=True),
+                name="unique_active_ceo",
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.role == Role.CEO and self.is_active:
+            qs = User.objects.filter(role=Role.CEO, is_active=True)
+            if self.pk:
+                qs = qs.exclude(pk=self.pk)
+            if qs.exists():
+                raise ValidationError(
+                    {"role": "در سامانه فقط یک مدیرعامل فعال می‌تواند وجود داشته باشد."}
+                )
 
     def __str__(self) -> str:
         return self.display_name

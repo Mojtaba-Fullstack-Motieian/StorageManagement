@@ -22,7 +22,7 @@ from . import factories as f
 class DraftBehaviourTests(TestCase):
     def setUp(self):
         self.keeper = f.make_storekeeper()
-        self.item = f.make_bulk_item(min_stock="10")
+        self.item = f.make_bulk_item()
 
     def test_draft_does_not_change_stock(self):
         document = f.new_document(DocumentType.RECEIPT, self.keeper)

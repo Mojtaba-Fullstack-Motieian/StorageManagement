@@ -26,6 +26,7 @@ from .models import (
     TrackingMode,
     GoodsRequest,
     RequestStatus,
+    unit_allows_decimal,
 )
 
 
@@ -118,7 +119,7 @@ def collect_draft_errors(document: Document) -> list[str]:
     seen_serials: dict[int, set[str]] = {}
 
     for index, line in enumerate(lines, start=1):
-        if not line.item.is_active:
+        if not line.item.is_active and not hasattr(document, "goods_return"):
             errors.append(f"ردیف {index}: کالای «{line.item.name}» غیرفعال است.")
         if line.item.is_serial_tracked:
             entries = list(line.unit_entries.all())
@@ -155,6 +156,13 @@ def collect_draft_errors(document: Document) -> list[str]:
         else:
             if line.quantity is None or line.quantity <= 0:
                 errors.append(f"ردیف {index}: مقدار باید بزرگ‌تر از صفر باشد.")
+            elif (
+                not unit_allows_decimal(code=line.item.unit)
+                and line.quantity != line.quantity.to_integral_value()
+            ):
+                errors.append(
+                    f"ردیف {index}: مقدار برای واحد «{line.item.get_unit_display()}» باید عدد صحیح باشد."
+                )
 
     if document.doc_type == DocumentType.ISSUE:
         if not (document.recipient_name or "").strip():
@@ -199,6 +207,19 @@ def post_document(document_id: int, user) -> Document:
         lines = list(
             document.lines.select_related("item").order_by("item_id", "position", "id")
         )
+        goods_return = getattr(document, "goods_return", None)
+        if goods_return:
+            source = GoodsRequest.objects.select_for_update().get(pk=goods_return.goods_request_id)
+            if (document.doc_type != DocumentType.RECEIPT or goods_return.approved_at or
+                    source.status != RequestStatus.DELIVERED or len(lines) != 1 or
+                    lines[0].item_id != source.item_id or lines[0].signed_quantity() != goods_return.quantity or
+                    document.related_document_id != getattr(getattr(source, "document", None), "pk", None)):
+                raise PostingError("سند با درخواست مرجوعی مطابقت ندارد.")
+            if lines[0].item.is_serial_tracked:
+                selected = set(goods_return.units.values_list("pk", flat=True))
+                entries = list(lines[0].unit_entries.values_list("unit_id", flat=True))
+                if None in entries or len(entries) != len(selected) or set(entries) != selected:
+                    raise PostingError("قطعه‌های سند با درخواست مرجوعی مطابقت ندارند.")
         req = None
         if document.doc_type == DocumentType.ISSUE:
             req = GoodsRequest.objects.select_for_update().get(pk=document.goods_request_id)
@@ -266,7 +287,8 @@ def post_document(document_id: int, user) -> Document:
                         message="قطعه انتخاب‌شده یافت نشد.",
                         errors={"lines": "قطعه انتخاب‌شده معتبر نیست."},
                     )
-                if unit.status != ItemUnitStatus.IN_STOCK:
+                expected_status = ItemUnitStatus.ISSUED if goods_return else ItemUnitStatus.IN_STOCK
+                if unit.status != expected_status or (goods_return and unit.issued_document_id != document.related_document_id):
                     raise PostingError(
                         message=f"قطعه «{unit.internal_id}» در انبار موجود نیست (قبلاً خارج شده است).",
                         errors={"lines": f"قطعه {unit.internal_id} قابل خروج نیست."},
@@ -314,6 +336,17 @@ def post_document(document_id: int, user) -> Document:
             if line.item.is_serial_tracked and delta > 0:
                 # ساخت شناسه داخلی یکتا برای هر قطعه ورودی
                 for entry in line.unit_entries.all().order_by("position", "id"):
+                    if goods_return:
+                        unit = locked_units[entry.unit_id]
+                        unit.status = ItemUnitStatus.IN_STOCK
+                        unit.save(update_fields=["status"])
+                        StockLedgerEntry.objects.create(
+                            item=line.item, document=document, line=line, unit=unit,
+                            quantity_delta=Decimal("1"), balance_after=running[line.item_id] + Decimal("1"),
+                            created_by=user if user.is_authenticated else None,
+                        )
+                        running[line.item_id] += Decimal("1")
+                        continue
                     serial = (entry.serial_number or "").strip()
                     unit = ItemUnit.objects.create(
                         item=line.item,

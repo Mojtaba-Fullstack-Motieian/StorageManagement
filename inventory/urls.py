@@ -1,11 +1,18 @@
 """آدرس‌های بخش انبار."""
 from django.urls import path
 
-from . import request_views, views
+from . import desktop_api, request_views, return_views, search, views
 
 app_name = "inventory"
 
 urlpatterns = [
+    path("desktop-api/session/", desktop_api.session, name="desktop_session"),
+    path("desktop-api/notifications/", desktop_api.notifications, name="desktop_notifications"),
+    path("desktop-api/notifications/<int:pk>/acknowledge/", desktop_api.acknowledge, name="desktop_acknowledge"),
+    path("holdings/", return_views.holdings, name="holdings"),
+    path("holdings/<int:pk>/return/", return_views.return_create, name="return_create"),
+    path("returns/", return_views.return_queue, name="return_queue"),
+    path("returns/<int:pk>/approve/", return_views.return_approve, name="return_approve"),
     path("requests/notifications/", request_views.notifications, name="notifications"),
     path("requests/new/", request_views.create, name="request_create"),
     path("requests/mine/", request_views.queue, {"mode": "mine"}, name="requests_mine"),
@@ -22,10 +29,19 @@ urlpatterns = [
     path("reports/events/", request_views.events, name="events"),
     path("", views.dashboard, name="dashboard"),
     path("items/", views.item_list, name="item_list"),
+    path("items/search/", search.item_search, name="item_search"),
     path("items/new/", views.item_create, name="item_create"),
     path("items/<int:pk>/", views.item_detail, name="item_detail"),
     path("items/<int:pk>/edit/", views.item_edit, name="item_edit"),
+    path("items/<int:pk>/images/", views.item_images, name="item_images"),
+    path("items/<int:pk>/images/upload/", views.item_image_upload, name="item_image_upload"),
+    path("item-images/<int:pk>/file/", views.item_image_file, name="item_image_file"),
+    path("item-images/<int:pk>/delete/", views.item_image_delete, name="item_image_delete"),
     path("items/<int:pk>/units.json", views.item_units_api, name="item_units_api"),
+    path("categories/", views.categories, name="categories"),
+    path("categories/<int:pk>/", views.categories, name="category_edit"),
+    path("units/", views.units, name="units"),
+    path("units/<int:pk>/", views.units, name="unit_edit"),
     path("documents/", views.document_list, name="document_list"),
     path("documents/new/<slug:doc_type_slug>/", views.document_create, name="document_create"),
     path("documents/<int:pk>/", views.document_detail, name="document_detail"),
