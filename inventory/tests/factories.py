@@ -134,7 +134,8 @@ def link_approved_request(document, item, quantity):
     item.project_related = False
     item.save()
     document.goods_request = GoodsRequest.objects.create(
-        requester=document.created_by, description=item.name, item=item,
+        requester=User.objects.get_or_create(username="issue-recipient", defaults={"role": Role.EMPLOYEE})[0],
+        description=item.name, item=item,
         requested_quantity=quantity, quantity=quantity, policy=item.approval_policy,
         policy_version=item.policy_version, status=RequestStatus.READY,
     )

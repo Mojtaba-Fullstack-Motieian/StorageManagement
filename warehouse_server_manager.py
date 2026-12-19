@@ -26,6 +26,7 @@ BASE_DIR = Path(__file__).resolve().parent
 VENV_PYTHON = BASE_DIR / ".venv" / "bin" / "python"
 VENV_GUNICORN = BASE_DIR / ".venv" / "bin" / "gunicorn"
 PID_FILE = BASE_DIR / ".warehouse_server.pid"
+BALE_PID_FILE = BASE_DIR / ".warehouse_bale_bot.pid"
 LOG_FILE = BASE_DIR / "server.out.log"
 ERR_FILE = BASE_DIR / "server.err.log"
 ENV_FILE = BASE_DIR / ".env"
@@ -113,6 +114,15 @@ def is_server_running() -> bool:
         return False
 
 
+def uses_system_postgres() -> bool:
+    if not ENV_FILE.exists():
+        return False
+    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith("DATABASE_URL=") and ":5432/" in line:
+            return True
+    return False
+
+
 def start_server(log_fn=print) -> tuple[bool, str]:
     py = get_python_executable()
     lan_ip = get_lan_ip()
@@ -123,24 +133,33 @@ def start_server(log_fn=print) -> tuple[bool, str]:
         log_fn(msg)
         return True, msg
 
-    log_fn("۱. در حال راه‌اندازی پایگاه‌داده PostgreSQL محلی...")
-    pg_res = subprocess.run(
-        [
-            py,
-            str(BASE_DIR / "scripts" / "dev_postgres.py"),
-            "--pgdata",
-            str(PGDATA_DIR),
-            "start",
-            "--write-env",
-        ],
-        cwd=str(BASE_DIR),
-        capture_output=True,
-        text=True,
-    )
-    if pg_res.returncode != 0:
-        err = (pg_res.stderr or pg_res.stdout).strip()
-        log_fn(f"خطا در راه‌اندازی پایگاه‌داده:\n{err}")
-        return False, "خطا در راه‌اندازی پایگاه‌داده (جزئیات در گزارش)"
+    if uses_system_postgres():
+        log_fn("۱. در حال بررسی اتصال به PostgreSQL سیستمی...")
+        try:
+            with socket.create_connection(("127.0.0.1", 5432), timeout=2):
+                pass
+        except OSError as exc:
+            log_fn(f"خطا: سرویس PostgreSQL سیستمی در دسترس نیست:\n{exc}")
+            return False, "سرویس PostgreSQL سیستمی در حال اجرا نیست"
+    else:
+        log_fn("۱. در حال راه‌اندازی پایگاه‌داده PostgreSQL محلی...")
+        pg_res = subprocess.run(
+            [
+                py,
+                str(BASE_DIR / "scripts" / "dev_postgres.py"),
+                "--pgdata",
+                str(PGDATA_DIR),
+                "start",
+                "--write-env",
+            ],
+            cwd=str(BASE_DIR),
+            capture_output=True,
+            text=True,
+        )
+        if pg_res.returncode != 0:
+            err = (pg_res.stderr or pg_res.stdout).strip()
+            log_fn(f"خطا در راه‌اندازی پایگاه‌داده:\n{err}")
+            return False, "خطا در راه‌اندازی پایگاه‌داده (جزئیات در گزارش)"
 
     log_fn("۲. در حال بررسی مایگریشن‌ها و فایل‌های استاتیک...")
     subprocess.run(
@@ -201,6 +220,15 @@ def start_server(log_fn=print) -> tuple[bool, str]:
 
     for _ in range(20):
         if is_server_running():
+            # راه‌اندازی ربات پاسخگوی بله در پس‌زمینه
+            bale_proc = subprocess.Popen(
+                [py, str(BASE_DIR / "manage.py"), "run_bale_bot"],
+                cwd=str(BASE_DIR),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            BALE_PID_FILE.write_text(str(bale_proc.pid), encoding="utf-8")
             msg = f"سرور با موفقیت راه‌اندازی شد: http://{lan_ip}:{SERVER_PORT}"
             log_fn(msg)
             return True, msg
@@ -231,21 +259,31 @@ def stop_server(log_fn=print) -> tuple[bool, str]:
         except OSError:
             pass
 
-    log_fn("۲. در حال توقف پایگاه‌داده PostgreSQL محلی...")
-    pg_res = subprocess.run(
-        [
-            py,
-            str(BASE_DIR / "scripts" / "dev_postgres.py"),
-            "--pgdata",
-            str(PGDATA_DIR),
-            "stop",
-        ],
-        cwd=str(BASE_DIR),
-        capture_output=True,
-        text=True,
-    )
-    if pg_res.stdout.strip():
-        log_fn(pg_res.stdout.strip())
+    if BALE_PID_FILE.exists():
+        try:
+            bale_pid = int(BALE_PID_FILE.read_text(encoding="utf-8").strip())
+            if is_process_running(bale_pid):
+                os.kill(bale_pid, signal.SIGTERM)
+            BALE_PID_FILE.unlink()
+        except (ValueError, OSError):
+            pass
+
+    if not uses_system_postgres():
+        log_fn("۲. در حال توقف پایگاه‌داده PostgreSQL محلی...")
+        pg_res = subprocess.run(
+            [
+                py,
+                str(BASE_DIR / "scripts" / "dev_postgres.py"),
+                "--pgdata",
+                str(PGDATA_DIR),
+                "stop",
+            ],
+            cwd=str(BASE_DIR),
+            capture_output=True,
+            text=True,
+        )
+        if pg_res.stdout.strip():
+            log_fn(pg_res.stdout.strip())
 
     msg = "سرور با موفقیت متوقف شد."
     log_fn(msg)

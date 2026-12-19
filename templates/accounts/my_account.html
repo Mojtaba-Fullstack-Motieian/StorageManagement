@@ -12,33 +12,65 @@
   <p><strong>نام کاربری:</strong> {{ request.user.username }}</p>
   <p><strong>نام:</strong> {{ request.user.display_name }}</p>
   <p><strong>نقش:</strong> {{ request.user.role_label }}</p>
-  <p>
-    <strong>وضعیت ایمیل:</strong>
-    {% if request.user.email and request.user.email_verified %}
-      <span class="badge badge-ok">تایید شده ({{ request.user.email }})</span>
-    {% elif request.user.email %}
-      <span class="badge badge-warn">در انتظار تایید ({{ request.user.email }})</span>
-    {% else %}
-      <span class="badge">ثبت نشده</span>
-    {% endif %}
-  </p>
+  <p><strong>شماره موبایل:</strong> {{ request.user.phone|default:"ثبت نشده" }}</p>
 
   <hr style="margin:16px 0">
 
   <form method="post">
     {% csrf_token %}
     <div class="form-row">
-      {{ form.email.label_tag }}
-      {{ form.email }}
-      {% if form.email.errors %}
-        <div class="form-errors">{{ form.email.errors }}</div>
+      {{ form.phone.label_tag }}
+      {{ form.phone }}
+      {% if form.phone.errors %}
+        <div class="form-errors">{{ form.phone.errors }}</div>
       {% endif %}
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-      <button type="submit" class="btn btn-primary">ثبت و ارسال لینک تایید ایمیل</button>
-      <a href="{% url 'accounts:password_reset' %}" class="btn">تغییر رمز عبور از طریق ایمیل</a>
+      <button type="submit" class="btn btn-primary">ذخیره شماره موبایل</button>
       <a href="{% url 'accounts:password_change' %}" class="btn">تغییر رمز با رمز فعلی</a>
     </div>
   </form>
+
+  <hr style="margin:20px 0">
+
+  <h2>اتصال پیام‌رسان بله (برای تغییر رمز عبور)</h2>
+  <p>
+    <strong>وضعیت اتصال بله:</strong>
+    {% if request.user.bale_verified and request.user.bale_chat_id %}
+      <span class="badge badge-ok">متصل و تایید شده</span>
+    {% else %}
+      <span class="badge badge-warn">متصل نشده</span>
+    {% endif %}
+  </p>
+
+  {% if not bale_configured %}
+    <p class="muted">توکن ربات بله (<code>BALE_BOT_TOKEN</code>) هنوز در فایل <code>.env</code> تنظیم نشده است.</p>
+  {% else %}
+    {% if bale_link_code %}
+      <p>
+        کد اتصال شما: <strong dir="ltr">{{ bale_link_code }}</strong><br>
+        این کد را در پیام‌رسان بله برای ربات
+        {% if bale_bot_username %}
+          <a href="https://ble.ir/{{ bale_bot_username }}" target="_blank" rel="noopener">@{{ bale_bot_username }}</a>
+        {% endif %}
+        ارسال کنید و سپس دکمه «بررسی اتصال بله» را بزنید.
+      </p>
+    {% endif %}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <form method="post" action="{% url 'accounts:bale_link_start' %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary">دریافت کد اتصال بله</button>
+      </form>
+      {% if bale_link_code %}
+        <form method="post" action="{% url 'accounts:bale_link_verify' %}">
+          {% csrf_token %}
+          <button type="submit" class="btn">بررسی اتصال بله</button>
+        </form>
+      {% endif %}
+      {% if request.user.bale_verified %}
+        <a href="{% url 'accounts:bale_password_reset' %}" class="btn">تغییر رمز عبور از طریق بله</a>
+      {% endif %}
+    </div>
+  {% endif %}
 </section>
 {% endblock %}

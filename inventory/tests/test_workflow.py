@@ -41,6 +41,7 @@ def request_payload(names, project_id, task_id):
 
 class WorkflowFixtures:
     def bootstrap(self):
+        self.finance = User.objects.create(username="finance", role=Role.FINANCE, signature_png=png())
         self.keeper = User.objects.create(username="keeper", role=Role.STOREKEEPER)
         self.middle = User.objects.create(username="middle", role=Role.MIDDLE)
         self.ceo = User.objects.create(username="ceo", role=Role.CEO)
@@ -60,20 +61,29 @@ class WorkflowFixtures:
         self.item.save()
         req = GoodsRequest.objects.create(requester=self.employee, description="قطعه", requested_quantity=quantity, quantity=quantity)
         if purchase:
-            process(req.pk, self.keeper, "purchase", {"reason": "بررسی خرید", "policy": ApprovalPolicy.BOTH})
-            req.refresh_from_db()
-            self.decide(req, self.middle)
-            req.refresh_from_db()
-            process(req.pk, self.keeper, "send_spec", {"spec_text": "مشخصات پیشنهادی خرید"})
+            process(req.pk, self.keeper, "match", {"item": make_bulk_item(code="EMPTY")})
             req.refresh_from_db()
             process(req.pk, self.employee, "confirm_spec", {})
             req.refresh_from_db()
-            process(req.pk, self.keeper, "send_approvals", {"policy": ApprovalPolicy.BOTH})
+            self.price(req)
             req.refresh_from_db()
         else:
+            stock_up(self.item, quantity, self.keeper)
             process(req.pk, self.keeper, "match", {"item": self.item})
+            self.accept_stock_proposal(req)
         req.refresh_from_db()
         return req
+
+    def price(self, req):
+        process(req.pk, self.keeper, "submit_finance_price", {
+            "estimated_price_toman": 10000, "vendor_name": "فروشنده", "payment_method": "سایر",
+        })
+        req.refresh_from_db()
+
+    def accept_stock_proposal(self, req):
+        process(req.pk, req.requester, "confirm_spec", {})
+        process(req.pk, self.keeper, "send_approvals", {})
+        req.refresh_from_db()
 
     def decide(self, req, actor):
         process(req.pk, actor, "approve", {"revision": req.revision})
@@ -126,7 +136,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         req = GoodsRequest.objects.create(case=case, requester=self.employee, description="موتور درخواستی",
                                           requested_quantity=3, quantity=3)
         process(req.pk, self.keeper, "match", {"item": item})
-        req.refresh_from_db()
+        self.accept_stock_proposal(req)
         self.decide(req, self.middle)
         self.decide(req, self.ceo)
         print_url = reverse("inventory:request_print", args=[case.pk])
@@ -176,6 +186,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
                                                     event__kind="approve").exists())
 
     def test_incomplete_item_can_be_routed_to_middle_manager(self):
+        stock_up(self.item, 1, self.keeper)
         self.item.consumable = None
         self.item.project_related = None
         self.item.approval_policy = ApprovalPolicy.MIDDLE
@@ -187,7 +198,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         response = self.client.post(url, {"action": "review", "decision": "match", "item": self.item.pk,
                                           "middle": self.middle.pk})
         self.assertEqual(response.status_code, 302)
-        req.refresh_from_db()
+        self.accept_stock_proposal(req)
         self.assertEqual((req.status, req.middle_id), (State.MIDDLE, self.middle.pk))
         self.assertTrue(Notification.objects.filter(recipient=self.middle, event__goods_request=req).exists())
         self.client.force_login(self.middle)
@@ -212,6 +223,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         case = RequestCase.objects.create(requester=self.employee)
         req = GoodsRequest.objects.create(case=case, requester=self.employee, description="موتور",
                                           requested_quantity=1, quantity=1)
+        stock_up(item, 1, self.keeper)
         process(req.pk, self.keeper, "match", {"item": item, "policy": ApprovalPolicy.BOTH})
         req.refresh_from_db()
         self.assertEqual(req.status, State.SPEC_REVIEW)
@@ -230,6 +242,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         other.approval_policy = ApprovalPolicy.BOTH
         other.category = self.category
         other.save()
+        stock_up(other, 1, self.keeper)
         process(req.pk, self.keeper, "match", {"item": other})
         req.refresh_from_db()
         self.assertEqual((req.status, req.item_id), (State.SPEC_REVIEW, other.pk))
@@ -251,15 +264,44 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertContains(printed, "توان ۳ کیلووات لازم است")
         self.assertContains(printed, "تأیید متقاضی")
 
-    def test_general_item_skips_spec_confirmation(self):
+    def test_general_item_returns_to_requester_before_manager_and_remains_in_inbox(self):
+        stock_up(self.item, 1, self.keeper)
         self.item.approval_policy = ApprovalPolicy.MIDDLE
         self.item.save()
         req = GoodsRequest.objects.create(requester=self.employee, description="پیچ",
                                           requested_quantity=1, quantity=1)
-        process(req.pk, self.keeper, "match", {"item": self.item})
+        untouched = GoodsRequest.objects.create(requester=self.employee, description="درخواست تازه",
+                                                 requested_quantity=1, quantity=1)
+        url = reverse("inventory:request_line", args=[req.pk])
+        inbox = reverse("inventory:requests_new")
+        self.client.force_login(self.keeper)
+        response = self.client.post(url, {"action": "review", "decision": "match", "item": self.item.pk})
+        self.assertEqual(response.status_code, 302)
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPEC_REVIEW)
+        self.assertTrue(Notification.objects.filter(recipient=self.employee, event__goods_request=req).exists())
+        self.assertFalse(Notification.objects.filter(recipient=self.middle, event__goods_request=req).exists())
+        self.assertEqual(self.client.post(url, {"action": "send_approvals"}).status_code, 403)
+        self.assertContains(self.client.get(inbox), req.description)
+        responded = self.client.get(inbox, {"stage": "responded"})
+        self.assertEqual(responded.context["rows"], [req])
+        self.assertNotIn(untouched, responded.context["rows"])
+        self.assertRedirects(
+            self.client.post(reverse("inventory:request_chat_send", args=[req.pk]), {"message": "پیام انبار"}),
+            f"{url}#requester-chat",
+        )
+        self.client.force_login(self.employee)
+        review_page = self.client.get(url)
+        self.assertContains(review_page, self.item.internal_code)
+        self.assertContains(review_page, "پیام انبار")
+        self.assertEqual(self.client.post(url, {"action": "confirm_spec", "revision": req.revision}).status_code, 302)
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.SPEC_CONFIRMED)
+        self.client.force_login(self.keeper)
+        self.assertEqual(self.client.post(url, {"action": "send_approvals"}).status_code, 302)
         req.refresh_from_db()
         self.assertEqual(req.status, State.MIDDLE)
-        self.assertEqual(req.spec_round, 0)
+        self.assertEqual(self.client.get(inbox, {"stage": "responded"}).context["rows"], [req])
 
     def test_nested_categories_and_review_filter(self):
         self.client.force_login(self.keeper)
@@ -352,7 +394,28 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         base.update(internal_code="GENERAL-1", item_class="general", manufacturer_model_code="", specifications="")
         self.assertEqual(self.client.post(reverse("inventory:item_create"), base).status_code, 302)
 
+    def test_item_create_without_active_categories_shows_management_link(self):
+        self.client.force_login(self.keeper)
+        Category.objects.update(is_active=False)
+        response = self.client.get(reverse("inventory:item_create"))
+        self.assertContains(response, "دسته‌بندی فعالی وجود ندارد")
+        self.assertContains(response, reverse("inventory:categories"))
+        self.assertContains(response, "دسته‌بندی کالا")
+
+    def test_item_create_shows_missing_category_error(self):
+        self.client.force_login(self.keeper)
+        response = self.client.post(reverse("inventory:item_create"), {
+            "name": "کالای جدید", "internal_code": "NO-CATEGORY", "unit": "pcs",
+            "tracking_mode": "bulk", "consumable": "0", "project_related": "0",
+            "approval_policy": "none", "item_class": "general",
+        })
+        self.assertFormError(response.context["form"], "category", "دسته‌بندی کالا را انتخاب کنید.")
+        self.assertContains(response, 'data-category-error hidden class="field has-error"')
+
     def test_missing_approver_reports_unsent_request(self):
+        stock_up(self.item, 1, self.keeper)
+        self.ceo.is_active = False
+        self.ceo.save(update_fields=["is_active"])
         self.employee.supervisor = None
         self.employee.save(update_fields=["supervisor"])
         self.item.approval_policy = ApprovalPolicy.MIDDLE
@@ -361,7 +424,11 @@ class WorkflowTests(WorkflowFixtures, TestCase):
                                           requested_quantity=1, quantity=1)
         self.client.force_login(self.keeper)
         response = self.client.post(reverse("inventory:request_line", args=[req.pk]),
-                                    {"action": "review", "decision": "match", "item": self.item.pk}, follow=True)
+                                    {"action": "review", "decision": "match", "item": self.item.pk})
+        self.assertEqual(response.status_code, 302)
+        process(req.pk, self.employee, "confirm_spec", {})
+        response = self.client.post(reverse("inventory:request_line", args=[req.pk]),
+                                    {"action": "send_approvals"}, follow=True)
         self.assertContains(response, "به مدیر میانی ارسال نشد")
         req.refresh_from_db()
         self.assertEqual(req.status, State.ROUTE)
@@ -370,6 +437,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
     def test_approval_path_comes_from_item_not_storekeeper(self):
         self.client.force_login(self.keeper)
         for policy in (ApprovalPolicy.MIDDLE, ApprovalPolicy.BOTH):
+            stock_up(self.item, 1, self.keeper)
             self.item.approval_policy = policy
             self.item.save()
             req = GoodsRequest.objects.create(requester=self.employee, description="قطعه",
@@ -380,7 +448,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
             self.assertNotContains(response, "امضاهای لازم برای بازبینی مدیر")
             response = self.client.post(url, {"action": "review", "decision": "match", "item": self.item.pk})
             self.assertEqual(response.status_code, 302)
-            req.refresh_from_db()
+            self.accept_stock_proposal(req)
             self.assertEqual(req.policy, policy)
             self.assertEqual(req.status, State.MIDDLE)
             self.decide(req, self.middle)
@@ -388,12 +456,11 @@ class WorkflowTests(WorkflowFixtures, TestCase):
                 self.assertEqual(req.status, State.CEO)
                 self.decide(req, self.ceo)
             self.assertEqual(req.status, State.READY)
-            stock_up(self.item, 1, self.keeper)
             process(req.pk, self.keeper, "deliver", {})
             req.refresh_from_db()
             self.assertEqual(req.status, State.DELIVERED)
 
-    def test_purchase_flow_requires_middle_then_spec_confirmation(self):
+    def test_purchase_requires_a_proposal_before_approval(self):
         req = GoodsRequest.objects.create(requester=self.employee, description="قطعه",
                                           requested_quantity=1, quantity=1)
         url = reverse("inventory:request_line", args=[req.pk])
@@ -401,7 +468,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         response = self.client.get(url)
         self.assertContains(response, 'name="action" value="review"', count=1)
         self.assertNotContains(response, 'name="action" value="purchase"')
-        self.assertContains(response, 'name="decision"', count=2)
+        self.assertContains(response, 'name="decision"', count=1)
         response = self.client.post(url, {"action": "review", "decision": ["match", "purchase"],
                                           "item": self.item.pk, "policy": ApprovalPolicy.MIDDLE, "reason": "خرید"})
         self.assertEqual(response.status_code, 200)
@@ -409,42 +476,39 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertEqual(req.status, State.NEW)
         response = self.client.post(url, {"action": "review", "decision": "purchase",
                                           "policy": ApprovalPolicy.MIDDLE, "reason": "خرید"})
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
+        req.refresh_from_db()
+        self.assertEqual(req.status, State.NEW)
+        self.assertEqual(self.client.post(url, {"action": "review", "item": self.item.pk}).status_code, 302)
         req.refresh_from_db()
         self.assertTrue(req.purchase)
         self.assertEqual(req.policy, ApprovalPolicy.BOTH)
-        self.assertEqual(req.status, State.PURCHASE_MIDDLE)
-        # تأیید خرید توسط مدیر میانی؛ سپس تبادل مشخصات با متقاضی
-        self.decide(req, self.middle)
-        self.assertEqual(req.status, State.SPEC_DRAFT)
-        process(req.pk, self.keeper, "send_spec", {"spec_text": "مشخصات پیشنهادی"})
-        req.refresh_from_db()
-        self.assertEqual((req.status, req.spec_text, req.spec_round), (State.SPEC_REVIEW, "مشخصات پیشنهادی", 1))
+        self.assertEqual((req.status, req.spec_round), (State.SPEC_REVIEW, 1))
         process(req.pk, self.employee, "reject_spec", {"requester_note": "مشخصات متفاوت"})
         req.refresh_from_db()
         self.assertEqual(req.status, State.SPEC_REJECTED)
         self.assertEqual(req.requester_note, "مشخصات متفاوت")
-        process(req.pk, self.keeper, "send_spec", {"spec_text": "مشخصات اصلاح‌شده"})
+        process(req.pk, self.keeper, "match", {"item": self.item})
         req.refresh_from_db()
         self.assertEqual(req.status, State.SPEC_REVIEW)
         process(req.pk, self.employee, "confirm_spec", {})
         req.refresh_from_db()
         self.assertEqual(req.status, State.SPEC_CONFIRMED)
-        process(req.pk, self.keeper, "send_approvals", {"policy": ApprovalPolicy.MIDDLE})
+        self.price(req)
         req.refresh_from_db()
         self.assertEqual((req.policy, req.status), (ApprovalPolicy.BOTH, State.MIDDLE))
         self.decide(req, self.middle)
         self.assertEqual(req.status, State.CEO)
         self.decide(req, self.ceo)
-        self.assertEqual(req.status, State.PURCHASED)
+        self.assertEqual(req.status, State.FINANCE_CHAT)
 
         other = GoodsRequest.objects.create(requester=self.employee, description="خرید",
                                            requested_quantity=2, quantity=2)
         process(other.pk, self.keeper, "purchase", {"reason": "خرید", "policy": ApprovalPolicy.MIDDLE,
                                                    "item": self.item, "quantity": 1})
         other.refresh_from_db()
-        self.assertEqual((other.policy, other.item_id, other.quantity), (ApprovalPolicy.BOTH, None, 2))
-        self.assertEqual(other.status, State.PURCHASE_MIDDLE)
+        self.assertEqual((other.policy, other.item_id, other.quantity), (ApprovalPolicy.BOTH, self.item.pk, 1))
+        self.assertEqual(other.status, State.SPEC_REVIEW)
 
     def test_all_policy_paths(self):
         self.assertEqual(self.new().status, State.READY)
@@ -461,8 +525,8 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.decide(req, self.middle)
         self.assertEqual(req.status, State.CEO)
         self.decide(req, self.ceo)
-        self.assertEqual(req.status, State.PURCHASED)
-        self.assertFalse(Document.objects.exists())
+        self.assertEqual(req.status, State.FINANCE_CHAT)
+        self.assertFalse(Document.objects.filter(doc_type=DocumentType.ISSUE).exists())
 
     def test_decisions_and_issue_require_authorization(self):
         req = self.new(ApprovalPolicy.BOTH)
@@ -491,6 +555,9 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         req = self.new(ApprovalPolicy.BOTH)
         self.decide(req, self.middle)
         replacement = User.objects.create(username="other", role=Role.MIDDLE)
+        for actor, action in ((self.ceo, "start"), (self.finance, "approve"), (self.keeper, "approve")):
+            self.client.force_login(actor)
+            self.assertEqual(self.client.post(reverse("inventory:clearances"), {"employee": self.middle.pk, "action": action}).status_code, 302)
         self.client.force_login(self.ceo)
         response = self.client.post(reverse("accounts:user_edit", args=[self.middle.pk]), {"username": self.middle.username})
         self.assertEqual(response.status_code, 302)
@@ -515,9 +582,13 @@ class WorkflowTests(WorkflowFixtures, TestCase):
 
     def test_delivery_atomicity_and_policy_refresh(self):
         req = self.new(quantity=2)
-        stock_up(self.item, 1, self.keeper)
+        process(req.pk, self.keeper, "release_reservation", {"reason": "آزمایش"})
+        other = GoodsRequest.objects.create(requester=self.employee, description="رزرو دیگر", requested_quantity=1, quantity=1)
+        process(other.pk, self.keeper, "match", {"item": self.item})
         with self.assertRaises(PostingError):
             process(req.pk, self.keeper, "deliver", {})
+        process(other.pk, self.employee, "cancel_request", {"reason": "لغو"})
+        process(req.pk, self.keeper, "renew_reservation", {})
         self.assertFalse(Document.objects.filter(goods_request=req).exists())
         req.refresh_from_db()
         self.assertEqual(req.status, State.READY)
@@ -530,7 +601,6 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         process(req.pk, self.keeper, "refer", {"middle": self.middle, "reason": "بازبینی", "policy": ApprovalPolicy.MIDDLE})
         req.refresh_from_db()
         self.decide(req, self.middle)
-        stock_up(self.item, 1, self.keeper)
         process(req.pk, self.keeper, "deliver", {})
         with self.assertRaises(ValidationError):
             process(req.pk, self.keeper, "deliver", {})
@@ -564,7 +634,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertContains(saved_request, "مهره")
         self.client.force_login(self.keeper)
         first_line = GoodsRequest.objects.get(position=1)
-        self.assertContains(self.client.get(reverse("inventory:request_line", args=[first_line.pk])), "بررسی و ارسال برای متقاضی")
+        self.assertContains(self.client.get(reverse("inventory:request_line", args=[first_line.pk])), "ارسال پیشنهاد برای تأیید متقاضی")
         form_data = {"name": "کالای جدید", "internal_code": "NEW", "unit": "pcs", "tracking_mode": "bulk", "consumable": "0", "project_related": "1", "approval_policy": "none", "category": self.category.pk, "item_class": "general"}
         self.assertContains(self.client.post(reverse("inventory:item_create"), form_data), "پروژه را انتخاب کنید")
         form_data["project_related"] = "0"
@@ -628,6 +698,7 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.assertContains(printed, "تسک نمونه")
 
     def test_three_lines_scoped_print_and_signature_snapshots(self):
+        stock_up(self.item, 2, self.keeper)
         for actor, name in ((self.employee, "کاربر نمونه"), (self.middle, "سرپرست نمونه"), (self.ceo, "مدیر نمونه"), (self.keeper, "انباردار نمونه")):
             actor.signature_png = png()
             actor.first_name = name
@@ -639,27 +710,23 @@ class WorkflowTests(WorkflowFixtures, TestCase):
         self.item.approval_policy = ApprovalPolicy.MIDDLE
         self.item.save()
         process(ready.pk, self.keeper, "match", {"item": self.item})
-        ready.refresh_from_db()
+        self.accept_stock_proposal(ready)
         self.decide(ready, self.middle)
         second = make_bulk_item(code="PRIVATE", name="نام داخلی محرمانه")
         second.approval_policy = ApprovalPolicy.MIDDLE
         second.consumable = second.project_related = False
         second.save()
+        stock_up(second, 2, self.keeper)
         process(reject.pk, self.keeper, "match", {"item": second, "policy": ApprovalPolicy.MIDDLE})
-        reject.refresh_from_db()
+        self.accept_stock_proposal(reject)
         process(reject.pk, self.middle, "reject", {"revision": reject.revision, "reason": "رد نمونه"})
-        process(purchase.pk, self.keeper, "purchase", {"reason": "بررسی خرید", "policy": ApprovalPolicy.BOTH})
-        purchase.refresh_from_db()
-        self.decide(purchase, self.middle)
-        purchase.refresh_from_db()
-        process(purchase.pk, self.keeper, "send_spec", {"spec_text": "مشخصات قلم خرید"})
+        process(purchase.pk, self.keeper, "match", {"item": make_bulk_item(code="BUY-3")})
         process(purchase.pk, self.employee, "confirm_spec", {})
         purchase.refresh_from_db()
-        process(purchase.pk, self.keeper, "send_approvals", {"policy": ApprovalPolicy.BOTH})
+        self.price(purchase)
         purchase.refresh_from_db()
         self.decide(purchase, self.middle)
         self.decide(purchase, self.ceo)
-        stock_up(self.item, 2, self.keeper)
         process(ready.pk, self.keeper, "deliver", {})
         with self.assertRaises(ValidationError):
             process(ready.pk, self.keeper, "deliver", {})
@@ -720,12 +787,14 @@ class ParallelDeliveryTests(WorkflowFixtures, TransactionTestCase):
 
     def test_same_request_in_parallel(self):
         req = self.new()
-        stock_up(self.item, 1, self.keeper)
         self.race([req.pk, req.pk])
 
     def test_distinct_requests_cannot_oversell_in_parallel(self):
-        first, second = self.new(), self.new()
-        stock_up(self.item, 1, self.keeper)
+        first = self.new()
+        process(first.pk, self.keeper, "release_reservation", {"reason": "انتقال رزرو"})
+        second = GoodsRequest.objects.create(requester=self.employee, description="دوم", requested_quantity=1, quantity=1)
+        process(second.pk, self.keeper, "match", {"item": self.item})
+        self.accept_stock_proposal(second)
         self.race([first.pk, second.pk])
 
 
@@ -745,6 +814,43 @@ class SplitAndUnitTests(WorkflowFixtures, TestCase):
 
     def setUp(self):
         self.bootstrap()
+
+    def test_specialized_supply_delivers_four_while_six_await_purchase(self):
+        for user in (self.keeper, self.employee, self.middle):
+            user.signature_png = png()
+            user.save(update_fields=["signature_png"])
+        item = make_specialized_item(code="SPLIT-4", specifications="مدل شارژی")
+        item.approval_policy = ApprovalPolicy.MIDDLE
+        item.consumable = item.project_related = False
+        item.save()
+        stock_up(item, 4, self.keeper)
+        case = RequestCase.objects.create(requester=self.employee)
+        req = GoodsRequest.objects.create(case=case, requester=self.employee, description="دریل",
+                                          requested_quantity=10, quantity=10)
+        url = reverse("inventory:request_line", args=[req.pk])
+        self.client.force_login(self.keeper)
+        self.assertContains(self.client.post(url, {"action": "review", "item": item.pk, "preview_stock": 5}),
+                            "سهم انبار تغییر کرد")
+        self.assertEqual(self.client.post(url, {"action": "review", "item": item.pk, "preview_stock": 4}).status_code, 302)
+        req.refresh_from_db()
+        self.assertEqual((req.status, req.quantity, req.shortfall_quantity), (State.SPLIT_REVIEW, 4, 6))
+        self.assertEqual(case.lines.count(), 1)
+        self.client.force_login(self.employee)
+        page = self.client.get(url)
+        self.assertContains(page, "مدل شارژی")
+        self.assertContains(page, "تأیید پیشنهاد تأمین موجودی و خرید مابقی")
+        process(req.pk, self.employee, "confirm_split", {})
+        process(req.pk, self.keeper, "send_approvals", {})
+        purchase = case.lines.get(purchase=True)
+        self.assertEqual((purchase.quantity, purchase.status), (6, State.PURCHASE_MIDDLE))
+        req.refresh_from_db()
+        self.decide(req, self.middle)
+        process(req.pk, self.keeper, "deliver", {})
+        req.refresh_from_db()
+        purchase.refresh_from_db()
+        self.assertEqual((req.status, req.document.lines.get().quantity), (State.DELIVERED, 4))
+        self.assertEqual(purchase.status, State.PURCHASE_MIDDLE)
+        self.assertEqual(Item.objects.get(pk=item.pk).stock, 0)
 
     def test_partial_stock_proposes_split_and_managers_approve_separately(self):
         self.item.approval_policy = ApprovalPolicy.MIDDLE
@@ -783,11 +889,12 @@ class SplitAndUnitTests(WorkflowFixtures, TestCase):
         self.assertEqual(req.status, State.READY)
         process(purchase.pk, self.middle, "approve", {"revision": purchase.revision})
         purchase.refresh_from_db()
-        # خریدِ تفکیک‌شده دیگر به انبار برنمی‌گردد؛ مستقیم به مدیرعامل می‌رود.
+        self.assertEqual(purchase.status, State.FINANCE_PRICING)
+        self.price(purchase)
         self.assertEqual((purchase.status, purchase.ceo_id), (State.CEO, self.ceo.pk))
         process(purchase.pk, self.ceo, "approve", {"revision": purchase.revision})
         purchase.refresh_from_db()
-        self.assertEqual(purchase.status, State.PURCHASED)
+        self.assertEqual(purchase.status, State.FINANCE_CHAT)
 
     def test_request_form_defaults_to_single_line(self):
         self.client.force_login(self.employee)
@@ -896,6 +1003,7 @@ class SplitAndUnitTests(WorkflowFixtures, TestCase):
         }
         self.assertEqual(self.client.post(reverse("inventory:item_create"), payload).status_code, 302)
         item = Item.objects.get(internal_code="COND-1")
+        stock_up(item, 1, self.keeper)
         self.assertEqual(item.condition, "used")
         req = GoodsRequest.objects.create(
             requester=self.employee, description="کالای دست دوم", requested_quantity=1, quantity=1
@@ -923,6 +1031,7 @@ class SplitAndUnitTests(WorkflowFixtures, TestCase):
         payload["internal_code"] = "LOAN-2"
         self.assertEqual(self.client.post(reverse("inventory:item_create"), payload).status_code, 200)
         self.assertFalse(Item.objects.filter(internal_code="LOAN-2").exists())
+        stock_up(item, 1, self.keeper)
 
         req = GoodsRequest.objects.create(
             requester=self.employee, description="کالای امانی", requested_quantity=1, quantity=1
@@ -997,3 +1106,50 @@ class SplitAndUnitTests(WorkflowFixtures, TestCase):
         payload["lines-0-requested_unit"] = "عدد"
         self.assertEqual(self.client.post(reverse("inventory:request_create"), payload).status_code, 302)
         self.assertEqual(GoodsRequest.objects.get().requested_unit, "عدد")
+
+    def test_requester_storekeeper_chat_is_independent_and_aligned(self):
+        self.employee.signature_png = png()
+        self.employee.save(update_fields=["signature_png"])
+        self.client.force_login(self.employee)
+        self.assertEqual(
+            self.client.post(
+                reverse("inventory:request_create"),
+                request_payload(["کابل شبکه"], self.project.pk, self.task.pk),
+            ).status_code,
+            302,
+        )
+        req = GoodsRequest.objects.get()
+        initial_status = req.status
+        chat_url = reverse("inventory:request_chat_send", args=[req.pk])
+        detail_url = reverse("inventory:request_line", args=[req.pk])
+
+        # Requester sends a message; status does not change.
+        resp = self.client.post(chat_url, {"message": "سلام، رنگ آبی باشد."})
+        self.assertRedirects(resp, f"{detail_url}#requester-chat")
+        req.refresh_from_db()
+        self.assertEqual(req.status, initial_status)
+
+        # Storekeeper replies; status still does not change.
+        self.client.force_login(self.keeper)
+        resp = self.client.post(chat_url, {"message": "چشم، بررسی می‌کنم."})
+        self.assertRedirects(resp, f"{detail_url}#requester-chat")
+        req.refresh_from_db()
+        self.assertEqual(req.status, initial_status)
+
+        # Storekeeper sees own message with is-mine (right) and requester's with is-other (left).
+        keeper_html = self.client.get(detail_url).content.decode("utf-8")
+        self.assertIn('chat-row is-other', keeper_html)
+        self.assertIn('chat-row is-mine', keeper_html)
+        self.assertIn("سلام، رنگ آبی باشد.", keeper_html)
+        self.assertIn("چشم، بررسی می‌کنم.", keeper_html)
+
+        # Requester sees own message with is-mine (right) and storekeeper's with is-other (left).
+        self.client.force_login(self.employee)
+        emp_html = self.client.get(detail_url).content.decode("utf-8")
+        self.assertIn('chat-row is-mine', emp_html)
+        self.assertIn('chat-row is-other', emp_html)
+
+        # Other roles (e.g. middle manager / CEO) cannot post to requester-storekeeper chat.
+        for actor in (self.middle, self.ceo):
+            self.client.force_login(actor)
+            self.assertIn(self.client.post(chat_url, {"message": "تست"}).status_code, (403, 404))

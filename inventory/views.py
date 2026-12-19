@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import datetime as _dt
-import json
 import mimetypes
 import uuid
 from decimal import Decimal
@@ -76,6 +75,8 @@ def _paginate(request, queryset, per_page=PAGE_SIZE):
 def dashboard(request):
     if request.user.can_post_inout:
         return stock_dashboard(request)
+    if request.user.role == "finance":
+        return redirect("inventory:requests_approvals")
     if request.user.can_manage_users or request.user.role == "employee":
         return redirect("inventory:requests_mine")
     return render(request, "inventory/legacy_role.html", status=403)
@@ -215,6 +216,9 @@ def item_detail(request, pk):
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def item_create(request):
+    next_url = (request.POST.get("next") or request.GET.get("next") or "").strip()
+    if not (next_url.startswith("/") and not next_url.startswith("//")):
+        next_url = ""
     form = ItemForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         item = form.save(commit=False)
@@ -223,11 +227,14 @@ def item_create(request):
         ItemBalance.objects.get_or_create(item=item)
         audit(request.user, "item_created", item.internal_code, details={"item_id": item.pk})
         messages.success(request, f"کالای «{item.name}» ثبت شد.")
+        if next_url:
+            sep = "&" if "?" in next_url else "?"
+            return redirect(f"{next_url}{sep}item={item.pk}")
         return redirect("inventory:item_detail", pk=item.pk)
     return render(
         request,
         "inventory/item_form.html",
-        {"form": form, "title": "کالای جدید", "item": None,
+        {"form": form, "title": "کالای جدید", "item": None, "next_url": next_url,
          "category_tree": list(Category.objects.values("id", "parent_id", "name"))},
     )
 
@@ -434,7 +441,9 @@ def _document_form_context(document, doc_type, header_form, formset, mode):
         "doc_type_label": DocumentType(doc_type).label,
         "header_form": header_form,
         "formset": formset,
-        "item_meta_json": json.dumps(item_meta, ensure_ascii=False),
+        "item_meta": item_meta,
+        "document_categories": list(Category.objects.filter(is_active=True).values("id", "parent_id", "name")),
+        "item_categories": {item.pk: item.category_id for item in items},
         "mode": mode,
         "is_opening": doc_type == DocumentType.OPENING,
         "is_issue": doc_type == DocumentType.ISSUE,
@@ -474,6 +483,11 @@ def document_create(request, doc_type_slug):
     doc_type = DOC_TYPE_SLUGS[doc_type_slug]
     if doc_type == DocumentType.ISSUE:
         return redirect("inventory:requests_ready")
+    if doc_type == DocumentType.OPENING:
+        raise PermissionDenied("ثبت سند موجودی افتتاحیه جدید غیرفعال شده است.")
+    if doc_type == DocumentType.ADJUSTMENT:
+        messages.info(request, "اصلاح موجودی باید به صورت درخواست برای تأیید مدیرعامل ثبت شود.")
+        return redirect("inventory:adjustment_create")
 
     if request.method == "POST":
         token = (request.POST.get("submission_token") or "").strip()
@@ -675,6 +689,15 @@ def report_stock(request):
     if not show_inactive:
         items = items.filter(is_active=True)
     rows = list(items.order_by("name"))
+    reserved_map = services.reserved_quantities_map([it.pk for it in rows])
+    reservations_by_item = {}
+    for req in services.reserved_queryset().filter(item_id__in=[it.pk for it in rows]).select_related("requester", "case"):
+        reservations_by_item.setdefault(req.item_id, []).append(req)
+    for it in rows:
+        res_val = reserved_map.get(it.pk, Decimal("0"))
+        it.reserved_stock = res_val
+        it.free_stock = max(Decimal("0"), it.stock - res_val)
+        it.reservation_list = reservations_by_item.get(it.pk, [])
     return render(
         request,
         "inventory/report_stock.html",
@@ -691,7 +714,7 @@ def report_stock(request):
 @stock_required
 def report_movements(request):
     entries = StockLedgerEntry.objects.select_related(
-        "item", "document", "unit", "created_by"
+        "item", "document", "unit", "created_by", "line"
     )
     doc_type = request.GET.get("type") or ""
     item_id = request.GET.get("item") or ""

@@ -64,7 +64,7 @@
             <td class="small nowrap">{{ entry.document.date|jalali }}</td>
             <td><a href="{% url 'inventory:document_detail' entry.document.pk %}">{{ entry.document.number }}</a></td>
             <td class="small">{{ entry.document.get_doc_type_display }}</td>
-            <td>{{ entry.item.name }}</td>
+            <td>{{ entry.item.name }}<br><small>بهای کل ردیف سند (تومان): {{ entry.line.total_cost|default_if_none:"نامشخص" }}</small></td>
             <td class="num">
               {% if entry.quantity_delta > 0 %}<span class="badge badge-in">{{ entry.quantity_delta|signed }}</span>
               {% else %}<span class="badge badge-out">{{ entry.quantity_delta|signed }}</span>{% endif %}

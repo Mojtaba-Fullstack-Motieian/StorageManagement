@@ -1,15 +1,29 @@
 {% extends "base.html" %}
 {% load static %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.css' %}">
+<link rel="stylesheet" href="{% static 'css/supply.css' %}?v=1">{% endblock %}
+{% load static %}
 {% load wms_extras %}
 {% block content %}
 <h1>درخواست REQ-{{ req.case_id|default:req.pk }} — قلم {{ req.position }}</h1>
 {% if req.case_id %}<p><a href="{% url 'inventory:request_detail' req.case_id %}">همه اقلام این درخواست</a> · <a href="{% url 'inventory:request_print' req.case_id %}">چاپ فرم درخواست</a></p>{% endif %}
 <div class="card">
   <p>{{ req.description }} — مقدار درخواستی: {{ req.requested_quantity }} — نوع استفاده: {{ req.get_purpose_display|default:"مشخص نشده" }}</p>
+  {% if req.reservation_active %}<p>رزرو تا {{ req.reservation_expires_at|jalali }}</p>{% elif req.status == "ready" %}<p class="error-text">رزرو فعال نیست. پیش از تحویل، موجودی آزاد را بررسی و رزرو کنید.</p>{% endif %}
+  {% if req.proposed_item_id %}<p>کالای پیشنهادی: {{ req.proposed_item }} — {{ req.proposed_item.specifications }} · {% if req.proposed_item_confirmed %}در انتظار مدیرعامل{% else %}در انتظار تأیید متقاضی{% endif %}</p>{% endif %}
+  {% if req.status == "delivered" %}
+    <p>مسئول فعلی: {{ req.holder.display_name }} · مانده: {{ remaining }} {{ req.item.get_unit_display }}{% if req.transfer_to_id %} · در انتظار پذیرش {{ req.transfer_to.display_name }}{% endif %}</p>
+    {% if req.discrepancy %}<p class="error-text">مغایرت باز: {{ req.discrepancy }}</p>{% endif %}
+    {% for operation in req.uses.all %}<p>مصرف / نصب: {{ operation.quantity }} · {{ operation.evidence }} · {{ operation.approved|yesno:"تأییدشده,ردشده,در انتظار تأیید" }} {% for unit in operation.units.all %}{{ unit }} {% endfor %}</p>{% endfor %}
+  {% endif %}
   {% if req.needed_from or req.needed_to %}<p>تاریخ نیاز: {% if req.needed_from %}{{ req.needed_from|jalali }}{% if req.needed_to %} تا {% endif %}{% endif %}{% if req.needed_to %}{{ req.needed_to|jalali }}{% endif %}</p>{% endif %}
   <p>{{ req.explanation|linebreaksbr }}</p>
   <p>متقاضی: {{ req.requester.display_name }} | {{ req.get_status_display }}{% if req.purchase %} | درخواست خرید{% endif %}</p>
   {% if show_item and req.item_id %}<p>کالای مرتبط: {{ req.item }} | مقدار بررسی: {{ req.quantity }} {{ req.item.get_unit_display }}</p>{% endif %}
+  {% if pending_item %}
+    <p>کالای جدید پیشنهادی: <strong>{{ pending_item }}</strong> | تعداد خرید: {{ req.purchase_quantity|qty }} {{ pending_item.get_unit_display }} | مقدار تحویل: {{ req.quantity|qty }} {{ pending_item.get_unit_display }}</p>
+    <p class="help-text">تعریف کالا تا ثبت قطعی رسید خرید معلق است.</p>
+  {% endif %}
   {% if req.item_id %}
     <p>وضعیت کالای تأمینی: <strong>{{ req.item.get_condition_display }}</strong></p>
     <p>امانت: {% if req.item.is_loan %}<strong>امانت است</strong> — امانت از: {{ req.item.loan_source }}{% else %}امانت نیست{% endif %}</p>
@@ -18,14 +32,33 @@
     {% if req.item.consumable == None or req.item.project_related == None or not req.item.approval_policy %}<p>برای تحویل، ابتدا <a href="{% url 'inventory:item_edit' req.item_id %}">مشخصات کالای مرتبط</a> را تکمیل کنید.</p>{% endif %}
   {% endif %}
   {% if user.can_post_inout and req.policy == "middle" %}<p>مسیر تأیید: فقط امضای مدیر میانی</p>{% elif user.can_post_inout and req.policy == "both" %}<p>مسیر تأیید: امضای مدیر میانی و سپس مدیرعامل</p>{% endif %}
-  {% if user.can_post_inout and req.document %}<a href="{% url 'inventory:document_detail' req.document.pk %}">{{ req.document.number }}</a>{% endif %}
+  {% if user.can_post_inout and req.document %}<p>سند خروج: <a href="{% url 'inventory:document_detail' req.document.pk %}">{{ req.document.number }}</a></p>{% endif %}
+  {% if user.can_post_inout and req.purchase_receipt_document %}<p>سند ورود خرید: <a href="{% url 'inventory:document_detail' req.purchase_receipt_document.pk %}">{{ req.purchase_receipt_document.number }}</a></p>{% endif %}
+  {% if req.status == "delivered" %}
+    {% if req.received_confirmed_at %}
+      <p><span class="badge badge-posted">دریافت کالا توسط متقاضی تأیید شد ({{ req.received_confirmed_at|jalali }})</span></p>
+    {% else %}
+      <p><span class="badge badge-draft">در انتظار تأیید دریافت فیزیکی توسط متقاضی</span></p>
+    {% endif %}
+  {% endif %}
 </div>
-{% if req.status == "split_review" or req.status == "split_rejected" or req.status == "split_confirmed" or req.shortfall_quantity %}
+{% if item_stock_summary and item_stock_summary.reserved > 0 %}
 <div class="card">
-  <h2>پیشنهاد تأمین جزئی</h2>
-  <p>از مقدار درخواستی <strong>{{ req.requested_quantity }}</strong>، مقدار <strong>{{ req.available_quantity }}</strong> از موجودی انبار تأمین می‌شود و مقدار <strong>{{ req.shortfall_quantity }}</strong> به پیشنهاد خرید تبدیل می‌شود.</p>
-  {% if req.status == "split_review" %}<p class="help-text">در صورت تأیید، قلم موجودی و قلم خرید جداگانه برای مجوز مدیر ارسال می‌شوند و مدیر هرکدام را جداگانه تأیید می‌کند.</p>{% endif %}
+  <div class="message {% if item_stock_summary.has_warning %}message-warning{% else %}message-info{% endif %}" style="margin-bottom:8px">
+    <strong>وضعیت رزرو موجودی «{{ req.item.name }}»:</strong>
+    موجودی کل {{ item_stock_summary.total|qty }} | رزروشده در درخواست‌های باز دیگر {{ item_stock_summary.reserved|qty }} | موجودی آزاد {{ item_stock_summary.free|qty }}
+  </div>
+  {% if item_reservations %}
+    <div class="small muted">درخواست‌های رزروکننده:
+      {% for r in item_reservations %}
+        <a href="{% url 'inventory:request_line' r.pk %}">REQ-{{ r.case_id|default:r.pk }} ({{ r.requester.display_name }}: {{ r.quantity|qty }})</a>{% if not forloop.last %}، {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
 </div>
+{% endif %}
+{% if supply %}
+  {% include "inventory/_supply_breakdown.html" with plan=supply %}
 {% endif %}
 {% if req.spec_text or req.requester_note %}
 <div class="card">
@@ -34,50 +67,132 @@
   {% if req.requester_note %}<h3>مشخصات اعلامی متقاضی</h3><p class="spec-text">{{ req.requester_note|linebreaksbr }}</p>{% endif %}
 </div>
 {% endif %}
+{% if req.purchase and req.estimated_price_toman or req.purchase and req.vendor_name or req.purchase and req.finance_due_date %}
+<div class="card">
+  <h2>اطلاعات خرید و تأمین مالی</h2>
+  {% if user.role == "ceo" or user.role == "finance" or user.role == "storekeeper" %}
+  <p>مصوب: {{ req.approved_amount|default:"—" }} · بودجه: {{ req.funded_amount|default:"نامشخص" }} · پرداخت خالص: {{ req.paid_amount }} · مانده فاکتور: {{ req.outstanding|default_if_none:"—" }} تومان</p>
+  <p class="muted">مانده مثبت: قابل پرداخت؛ منفی: قابل استرداد. {% if req.settled_at %}تسویه در {{ req.settled_at|jalali }}{% endif %}</p>
+  {% for tx in req.payments.all %}<p>{{ tx.paid_on|jalali }} · {{ tx.refund|yesno:"استرداد,پرداخت" }} {{ tx.amount }} تومان · {{ tx.recipient }} · پیگیری {{ tx.reference }} · {{ tx.actor.display_name }}</p>{% endfor %}
+  {% endif %}
+  <p><strong>کالا:</strong> {{ req.item.name|default:req.description }}</p>
+  {% if req.estimated_price_toman %}<p><strong>قیمت برآوردی:</strong> {{ req.estimated_price_toman }} تومان</p>{% endif %}
+  {% if req.actual_price_toman %}<p><strong>قیمت قطعی خرید:</strong> {{ req.actual_price_toman }} تومان</p>{% endif %}
+  {% if req.vendor_name %}<p><strong>نام فروشنده:</strong> {{ req.vendor_name }}</p>{% endif %}
+  {% if req.payment_method %}<p><strong>نحوه پرداخت:</strong> {{ req.payment_method }}</p>{% endif %}
+  {% if req.finance_due_date %}<p><strong>تاریخ تأمین مالی:</strong> {{ req.finance_due_date }}</p>{% endif %}
+  {% if req.finance_note %}<p><strong>توضیحات تأمین مالی:</strong> {{ req.finance_note|linebreaksbr }}</p>{% endif %}
+  {% if req.purchase_receipt_image %}<p><strong>تصویر رسید خرید:</strong> <a href="{{ req.purchase_receipt_image.url }}" target="_blank" rel="noopener">مشاهده رسید</a></p>{% endif %}
+  {% if req.purchase_receipt_document and user.role == "storekeeper" or req.purchase_receipt_document and user.role == "ceo" %}<p><strong>سند ورود انبار:</strong> <a href="{% url 'inventory:document_detail' req.purchase_receipt_document.pk %}">{{ req.purchase_receipt_document.number }}</a></p>{% endif %}
+</div>
+{% endif %}
+{% if can_receive_purchase %}
+<div class="card">
+  <h2>ورود کالای خریداری‌شده به انبار</h2>
+  <p>اگر کالا مشخص نیست، پیشنهاد تطبیق را ثبت کنید. ورود فقط برای کالای تأییدشده مجاز است.</p>
+  <a class="btn btn-success" href="{% url 'inventory:purchase_receive' req.pk %}">ثبت ورود کالای خریداری‌شده به انبار</a>
+</div>
+{% endif %}
+{% if can_finance_chat %}
+<div class="card" id="finance-chat">
+  <h2>گفت‌وگوی انباردار و مدیر مالی</h2>
+  <div class="chat-thread">
+    {% for m in finance_messages %}
+      <div class="chat-row {% if m.sender_id == user.pk %}is-mine{% else %}is-other{% endif %}">
+        <div class="chat-bubble">
+          <div class="chat-meta">
+            <strong>{{ m.sender.display_name }}</strong>
+            <span class="muted small">({{ m.sender.role_label }})</span>
+            <span class="muted small">· {{ m.created_at|jalali }}</span>
+          </div>
+          <div class="chat-text">{{ m.message|linebreaksbr }}</div>
+        </div>
+      </div>
+    {% empty %}
+      <p class="muted small" style="margin:0">هنوز پیامی بین انباردار و مدیر مالی ثبت نشده است.</p>
+    {% endfor %}
+  </div>
+  <form class="chat-form" method="post" action="{% url 'inventory:finance_chat_send' req.pk %}">
+    {% csrf_token %}
+    <textarea name="message" rows="2" class="form-input" placeholder="پیام برای هماهنگی مالی..." required></textarea>
+    <div>
+      <button type="submit" class="btn btn-primary">ارسال پیام</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% if can_requester_chat %}
+<div class="card" id="requester-chat">
+  <h2>گفت‌وگوی متقاضی و انباردار</h2>
+  <div class="chat-thread">
+    {% for m in requester_messages %}
+      <div class="chat-row {% if m.sender_id == user.pk %}is-mine{% else %}is-other{% endif %}">
+        <div class="chat-bubble">
+          <div class="chat-meta">
+            <strong>{{ m.sender.display_name }}</strong>
+            <span class="muted small">({{ m.sender.role_label }})</span>
+            <span class="muted small">· {{ m.created_at|jalali }}</span>
+          </div>
+          <div class="chat-text">{{ m.message|linebreaksbr }}</div>
+        </div>
+      </div>
+    {% empty %}
+      <p class="muted small" style="margin:0">هنوز پیامی بین متقاضی و انباردار ثبت نشده است.</p>
+    {% endfor %}
+  </div>
+  <form class="chat-form" method="post" action="{% url 'inventory:request_chat_send' req.pk %}">
+    {% csrf_token %}
+    <textarea name="message" rows="2" class="form-input" placeholder="پیام خود را بنویسید..." required></textarea>
+    <div>
+      <button type="submit" class="btn btn-primary">ارسال پیام</button>
+    </div>
+  </form>
+</div>
+{% endif %}
 {% for action, label, form in actions %}
-  <form class="card editor-form"{% if action == "review" %} data-review-form{% endif %} method="post" enctype="multipart/form-data">{% csrf_token %}
+  <form class="card editor-form"{% if action == "review" %} data-review-form data-requested-qty="{{ req.requested_quantity }}"{% endif %} method="post" enctype="multipart/form-data">{% csrf_token %}
     <h2>{{ label }}</h2>
     <input type="hidden" name="action" value="{{ action }}">
     {{ form.non_field_errors }}
+    {% if action == "mark_purchased" and req.finance_due_date %}
+      <div class="message message-info">
+        تأمین مالی برای این درخواست تأیید شده است — مبلغ برآوردی: <strong>{{ req.estimated_price_toman }} تومان</strong> | فروشنده: <strong>{{ req.vendor_name|default:"—" }}</strong> | نحوه پرداخت: <strong>{{ req.payment_method|default:"—" }}</strong> | تاریخ تأمین مالی: <strong>{{ req.finance_due_date }}</strong>
+      </div>
+    {% endif %}
     {% if action == "review" %}
-      <fieldset class="approval-options"><legend>{{ form.decision.label }} <span class="error-text">*</span></legend>
-        <div>
-          <input type="radio" name="decision" value="match" id="id_review-decision_match"{% if form.decision.value == "match" %} checked{% endif %}>
-          <label for="id_review-decision_match" data-match-label>بررسی و ارسال برای متقاضی</label>
-        </div>
-        <div>
-          <input type="radio" name="decision" value="purchase" id="id_review-decision_purchase"{% if form.decision.value == "purchase" %} checked{% endif %}>
-          <label for="id_review-decision_purchase">درخواست خرید</label>
-        </div>
-        {% for error in form.decision.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
-      </fieldset>
-      <div class="decision-section" data-decision-section="match">
-        <div id="review-category" data-category-filter class="category-levels"></div>
+      {% if req.spec_round or req.purchase %}
+      <details{% if form.is_bound %} open{% endif %}><summary class="btn btn-secondary">ویرایش پیشنهاد</summary>
+        <p>با ارسال مجدد، متقاضی باید پیشنهاد جدید را تأیید کند و مجوزهای لازم دوباره گرفته می‌شوند.</p>
+      {% endif %}
+      <div class="supply-choice">
+        <label><input type="radio" name="decision" value="match"{% if form.is_bound or form.item.value %} checked{% endif %}> انتخاب از فهرست کالاها</label>
+        <a href="{% url 'inventory:purchase_new_item' req.pk %}">{% if req.pending_item_data %}ویرایش مشخصات کالای جدید{% else %}＋ تعریف و پیشنهاد کالای جدید{% endif %}</a>
+      </div>
+      <div data-decision-section="match"{% if not form.is_bound and not form.item.value %} hidden{% endif %}>
         {{ review_categories|json_script:"review-categories" }}
         {{ item_categories|json_script:"item-categories" }}
-        {{ item_classes|json_script:"item-classes" }}
-        {% include "partials/_field.html" with field=form.item %}
-        {% include "partials/_field.html" with field=form.quantity %}
-        <span class="help-text">مجوزهای لازم از مشخصات خود کالا خوانده می‌شود؛ برای کالای تخصصی ابتدا مشخصات برای تأیید متقاضی ارسال می‌گردد.</span>
+        {{ item_stock_info|json_script:"item-stock-info" }}
+        <div id="review-category" data-category-filter class="category-levels"></div>
+        <div class="supply-fields">
+          {% include "partials/_field.html" with field=form.item %}
+          {% include "partials/_field.html" with field=form.quantity %}
+          {% if form.middle %}{% include "partials/_field.html" with field=form.middle %}{% endif %}
+          {% include "partials/_field.html" with field=form.reason %}
+        </div>
+        {{ form.preview_stock }}
+        {% include "inventory/_supply_breakdown.html" with plan=None preview=True %}
+        <button type="submit" class="btn btn-primary">ارسال پیشنهاد برای تأیید متقاضی</button>
       </div>
-      <div class="decision-section" data-decision-section="purchase">
-        <p>درخواست خرید پس از تأیید مدیر میانی و مدیرعامل بررسی می‌شود.</p>
-      </div>
-      <div class="decision-section" data-decision-section="match purchase">
-        {% include "partials/_field.html" with field=form.middle %}
-        {% include "partials/_field.html" with field=form.reason %}
-        <span class="help-text">در صورت انتخاب نکردن، مدیر میانی ثبت‌شده برای متقاضی استفاده می‌شود.</span>
-        <span class="help-text">ثبت دلیل برای درخواست خرید الزامی است.</span>
-      </div>
+      {% if req.spec_round or req.purchase %}</details>{% endif %}
     {% else %}
-    <div class="editor-fields">{% for field in form %}{% if field.name == "policy" %}
+    <div class="editor-fields">{% for field in form %}{% if field.is_hidden %}{{ field }}{{ field.errors }}{% elif field.name == "policy" %}
       <fieldset class="approval-options"><legend>{{ field.label }} <span class="error-text">*</span></legend>
         {% for option in field %}<div>{{ option }}</div>{% endfor %}
         {% for error in field.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
       </fieldset>
     {% else %}{% include "partials/_field.html" with field=field %}{% endif %}{% endfor %}</div>
     {% endif %}
-    <button type="submit" class="btn btn-primary">{{ label }}{% if req.case_id and action != "reject" and action != "refresh" %} و درج تصویر امضا{% endif %}</button>
+    {% if action != "review" %}<button type="submit" class="btn btn-primary">{{ label }}</button>{% endif %}
   </form>
 {% endfor %}
 <h2>تاریخچه درخواست</h2>
@@ -85,4 +200,9 @@
   <li>{{ row.at|jalali }} — {{ row.status_label }} — {% if row.signed_name %}{{ row.signed_name }}{% elif row.actor %}{{ row.actor.display_name }}{% else %}سامانه{% endif %}{% if row.kind == "reject" and show_item %} — علت: {{ row.details.reason }}{% endif %}</li>
 {% endfor %}</ul>
 {% endblock %}
-{% block extra_scripts %}<script src="{% static 'js/category_picker.js' %}?v=2"></script><script src="{% static 'js/request_review.js' %}"></script>{% endblock %}
+{% block extra_scripts %}
+<script src="{% static 'js/category_picker.js' %}?v=3"></script>
+<script src="{% static 'js/request_review.js' %}?v=3"></script>
+<script src="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.js' %}"></script>
+<script>if (window.jalaliDatepicker) { jalaliDatepicker.startWatch({ selector: ".jalali-date" }); }</script>
+{% endblock %}

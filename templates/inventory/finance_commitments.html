@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}تعهدات مالی و خریدها{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>تعهدات مالی و فهرست خریدها</h1>
+    <div class="subtitle">گزارش وضعیت بودجه، تاریخ سررسید تأمین مالی، فروشندگان و مبالغ خرید</div>
+  </div>
+</div>
+
+<div class="stats-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:14px">
+  <div class="card" style="margin:0">
+    <div class="muted small">در انتظار بررسی مالی ({{ summary.review_count }} مورد)</div>
+    <div style="font-size:20px;font-weight:700;margin-top:4px">{{ summary.review_total }} تومان</div>
+  </div>
+  <div class="card" style="margin:0">
+    <div class="muted small">تعهدات در انتظار پرداخت ({{ summary.wait_count }} مورد)</div>
+    <div style="font-size:20px;font-weight:700;margin-top:4px;color:#b45309">{{ summary.wait_total }} تومان</div>
+  </div>
+  <div class="card" style="margin:0">
+    <div class="muted small">بودجه تخصیص‌یافته ({{ summary.funded_count }} مورد)</div>
+    <div style="font-size:20px;font-weight:700;margin-top:4px;color:#15803d">{{ summary.funded_total }} تومان</div>
+  </div>
+  <div class="card" style="margin:0">
+    <div class="muted small">ردشده ({{ summary.rejected_count }} مورد)</div>
+    <div style="font-size:20px;font-weight:700;margin-top:4px;color:#b91c1c">{{ summary.rejected_total }} تومان</div>
+  </div>
+</div>
+
+<div class="card">
+  <p>کل فاکتورها: {{ summary.invoice_total }} تومان · خالص پرداخت ثبت‌شده: {{ summary.paid_total }} تومان (پیش از فیلتر)</p>
+  <form method="get" class="filters editor-form">
+    <div class="field">
+      <label for="q">جست‌وجو</label>
+      <input type="search" id="q" name="q" value="{{ query }}" class="form-input" placeholder="کالا، فروشنده، نحوه پرداخت، پروژه یا متقاضی">
+    </div>
+    <div class="field">
+      <label for="status">وضعیت مالی</label>
+      <select id="status" name="status" class="form-select">
+        <option value="all" {% if status_filter == "all" %}selected{% endif %}>همه</option>
+        <option value="review" {% if status_filter == "review" %}selected{% endif %}>در انتظار بررسی مالی</option>
+        <option value="wait" {% if status_filter == "wait" %}selected{% endif %}>تعهدات در انتظار پرداخت</option>
+        <option value="funded" {% if status_filter == "funded" %}selected{% endif %}>تأمین و خریداری‌شده</option>
+        <option value="rejected" {% if status_filter == "rejected" %}selected{% endif %}>ردشده</option>
+      </select>
+    </div>
+    <div><button type="submit" class="btn btn-primary">اعمال فیلتر</button></div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>درخواست</th>
+          <th>کالا / شرح</th>
+          <th>پروژه / متقاضی</th>
+          <th>فروشنده</th>
+          <th>نحوه پرداخت</th>
+          <th class="num">برآورد (تومان)</th>
+          <th class="num">قطعی (تومان)</th>
+          <th>مصوب / بودجه</th><th>خالص پرداخت</th><th>مانده فاکتور</th>
+          <th>تاریخ تأمین</th>
+          <th>وضعیت</th>
+          <th>رسید</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr>
+            <td><a href="{% url 'inventory:request_line' row.pk %}">REQ-{{ row.case_id|default:row.pk }}</a></td>
+            <td>{{ row.item.name|default:row.description }}</td>
+            <td class="small">{{ row.case.project.name|default:"—" }}<br><span class="muted">{{ row.requester.display_name }}</span></td>
+            <td>{{ row.vendor_name|default:"—" }}</td>
+            <td class="small">{{ row.payment_method|default:"—" }}</td>
+            <td class="num">{{ row.estimated_price_toman|default:"—" }}</td>
+            <td class="num">{{ row.actual_price_toman|default:"—" }}</td>
+            <td>{{ row.approved_amount|default:"—" }} / {{ row.funded_amount|default:"نامشخص" }}</td>
+            <td>{{ row.paid_amount }}</td>
+            <td>{{ row.outstanding|default_if_none:"—" }}{% if row.settled_at %} · تسویه شد{% endif %}</td>
+            <td class="nowrap">{{ row.finance_due_date|default:"—" }}</td>
+            <td><span class="queue-status queue-status-{{ row.status }}">{{ row.get_status_display }}</span></td>
+            <td>{% if row.purchase_receipt_image %}<a href="{{ row.purchase_receipt_image.url }}" target="_blank" rel="noopener">مشاهده</a>{% else %}—{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="13" class="table-empty">موردی در فهرست تعهدات مالی یافت نشد.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

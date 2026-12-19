@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}درخواست جدید اصلاح موجودی{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>درخواست جدید اصلاح موجودی</h1>
+    <div class="subtitle">پس از ثبت، درخواست برای تأیید مدیرعامل ارسال می‌شود و تا پیش از تأیید تغییری در موجودی اعمال نخواهد شد.</div>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-ghost" href="{% url 'inventory:adjustment_list' %}">بازگشت به فهرست</a>
+  </div>
+</div>
+
+<div class="card editor-card">
+  <form class="editor-form" method="post" novalidate>
+    {% csrf_token %}
+    {% for error in form.non_field_errors %}<div class="message message-error">{{ error }}</div>{% endfor %}
+    {% include "partials/_field.html" with field=form.item %}
+    {% include "partials/_field.html" with field=form.direction %}
+    {% include "partials/_field.html" with field=form.quantity %}
+    <div id="adj-serial-in-wrap">
+      {% include "partials/_field.html" with field=form.serial_numbers %}
+    </div>
+    <div id="adj-serial-out-wrap">
+      {% if selected_item and selected_item.is_serial_tracked %}
+        {% include "partials/_field.html" with field=form.units %}
+      {% else %}
+        <p class="help-text">برای انتخاب قطعه‌های کاهشی کالای سریال‌دار، پس از انتخاب کالا صفحه را با همان کالا بارگذاری کنید.</p>
+      {% endif %}
+    </div>
+    {% include "partials/_field.html" with field=form.reason %}
+    <div>
+      <button type="submit" class="btn btn-primary">ارسال درخواست برای تأیید مدیرعامل</button>
+    </div>
+  </form>
+</div>
+{{ serial_item_ids|json_script:"adj-serial-item-ids" }}
+{% endblock %}
+{% block extra_scripts %}
+<script>
+(function () {
+  const serialIds = new Set(JSON.parse(document.getElementById("adj-serial-item-ids").textContent).map(String));
+  const itemSelect = document.getElementById("id_item");
+  const dirSelect = document.getElementById("id_direction");
+  const inWrap = document.getElementById("adj-serial-in-wrap");
+  const outWrap = document.getElementById("adj-serial-out-wrap");
+  if (!itemSelect || !dirSelect) return;
+  const sync = () => {
+    const isSerial = serialIds.has(itemSelect.value);
+    const isIn = dirSelect.value === "in";
+    if (inWrap) inWrap.style.display = (isSerial && isIn) ? "" : "none";
+    if (outWrap) outWrap.style.display = (isSerial && !isIn) ? "" : "none";
+  };
+  itemSelect.addEventListener("change", () => {
+    if (serialIds.has(itemSelect.value) && dirSelect.value === "out") {
+      window.location = "?item=" + encodeURIComponent(itemSelect.value);
+      return;
+    }
+    sync();
+  });
+  dirSelect.addEventListener("change", () => {
+    if (serialIds.has(itemSelect.value) && dirSelect.value === "out" && !document.querySelector('input[name="units"]')) {
+      window.location = "?item=" + encodeURIComponent(itemSelect.value);
+      return;
+    }
+    sync();
+  });
+  sync();
+})();
+</script>
+{% endblock %}

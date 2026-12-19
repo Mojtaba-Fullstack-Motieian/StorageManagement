@@ -1,4 +1,6 @@
 """تست مسیرهای رابط کاربری: ثبت ورود، خروج، گزارش‌ها و API قطعه‌ها."""
+import json
+import re
 from decimal import Decimal
 
 from django.test import TestCase
@@ -88,12 +90,23 @@ class DocumentFlowTests(TestCase):
         return payload
 
     def test_receipt_form_page_renders(self):
+        stocked_item = f.make_bulk_item(code="BULK-STOCKED")
+        f.stock_up(stocked_item, 5, self.keeper)
         self.client.force_login(self.keeper)
         response = self.client.get("/documents/new/receipt/")
         self.assertEqual(response.status_code, 200)
         content = response.content.decode()
         self.assertIn("اقلام سند", content)
         self.assertIn("submission_token", content)
+        self.assertContains(response, 'data-role="item-results"')
+        self.assertNotContains(response, 'name="lines-0-total_cost"')
+        self.assertNotIn("total_cost", response.context["formset"].forms[0].fields)
+        payload = re.search(r'<script id="item-meta" type="application/json">(.*?)</script>', content)
+        self.assertIsNotNone(payload)
+        item_meta = json.loads(payload.group(1))
+        self.assertEqual(Decimal(item_meta[str(self.item.pk)]["stock"]), 0)
+        self.assertEqual(Decimal(item_meta[str(stocked_item.pk)]["stock"]), 5)
+        self.assertEqual(item_meta[str(stocked_item.pk)]["unit"], stocked_item.get_unit_display())
 
     def test_issue_url_redirects_to_ready_requests(self):
         self.client.force_login(self.keeper)
@@ -179,6 +192,8 @@ class DocumentFlowTests(TestCase):
         f.link_approved_request(legacy_draft, item, 1)
         req = legacy_draft.goods_request
         legacy_draft.delete()
+        response = self.client.post(f"/requests/{req.pk}/", {"action": "renew_reservation"})
+        self.assertEqual(response.status_code, 302)
         response = self.client.post(
             f"/requests/{req.pk}/", {"action": "deliver", "units": [unit.pk]},
         )

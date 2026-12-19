@@ -30,21 +30,32 @@
   <div class="table-wrap">
     <table class="data">
       <thead>
-        <tr><th>#</th><th>کالا</th><th>کد داخلی</th><th>کد مدل</th><th class="num">موجودی</th><th>واحد</th><th>رهگیری</th></tr>
+        <tr><th>#</th><th>کالا</th><th>کد داخلی</th><th>کد مدل</th><th class="num">موجودی کل</th><th class="num">رزروشده</th><th class="num">موجودی آزاد</th><th>واحد</th><th>رهگیری</th></tr>
       </thead>
       <tbody>
         {% for item in rows %}
           <tr>
             <td>{{ forloop.counter }}</td>
-            <td><a href="{% url 'inventory:item_detail' item.pk %}">{{ item.name }}</a></td>
+            <td>
+              <a href="{% url 'inventory:item_detail' item.pk %}">{{ item.name }}</a>
+              {% if item.reservation_list %}
+                <div class="small muted">رزرو:
+                  {% for r in item.reservation_list %}
+                    <a href="{% url 'inventory:request_line' r.pk %}">REQ-{{ r.case_id|default:r.pk }} ({{ r.quantity|qty }})</a>{% if not forloop.last %}، {% endif %}
+                  {% endfor %}
+                </div>
+              {% endif %}
+            </td>
             <td>{{ item.internal_code }}</td>
             <td class="small muted">{{ item.manufacturer_model_code|default:"—" }}</td>
-            <td class="num">{{ item.stock|qty }}</td>
+            <td class="num">{{ item.stock|qty }}<br><small>ارزش (تومان): {{ item.balance.stock_value|default_if_none:"نامشخص" }}</small></td>
+            <td class="num">{% if item.reserved_stock > 0 %}<span class="badge badge-draft">{{ item.reserved_stock|qty }}</span>{% else %}0{% endif %}</td>
+            <td class="num"><strong>{{ item.free_stock|qty }}</strong></td>
             <td class="small">{{ item.get_unit_display }}</td>
             <td>{% if item.is_serial_tracked %}<span class="badge badge-serial">تک‌قطعه‌ای</span>{% else %}<span class="badge badge-muted">تعدادی</span>{% endif %}</td>
           </tr>
         {% empty %}
-          <tr><td colspan="7" class="table-empty">کالایی با این فیلترها پیدا نشد.</td></tr>
+          <tr><td colspan="9" class="table-empty">کالایی با این فیلترها پیدا نشد.</td></tr>
         {% endfor %}
       </tbody>
     </table>

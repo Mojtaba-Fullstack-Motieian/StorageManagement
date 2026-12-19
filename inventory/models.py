@@ -70,7 +70,12 @@ class RequestStatus(models.TextChoices):
     READY = "ready", "آماده تحویل"
     DELIVERED = "delivered", "تحویل شد"
     REJECTED = "rejected", "رد شد"
-    PURCHASED = "purchased", "درخواست خرید تأیید شد"
+    FINANCE_PRICING = "finance_pricing", "در انتظار اعلام قیمت به مدیر مالی"
+    FINANCE_CHAT = "finance_chat", "در حال بررسی و گفت‌وگو با مدیر مالی"
+    FINANCE_WAIT = "finance_wait", "در انتظار تأمین مالی"
+    FINANCE_FUNDED = "finance_funded", "تأمین مالی انجام شد"
+    PURCHASED = "purchased", "کالا خریداری شد"
+    ARRIVED_WAREHOUSE = "arrived_warehouse", "کالا به انبار رسیده است"
 
 
 class RequestCase(models.Model):
@@ -89,7 +94,9 @@ class RequestCase(models.Model):
 
 class RequestPurpose(models.TextChoices):
     LOAN = "loan", "امانت"
-    PROJECT = "project", "پروژه"
+    PROJECT = "project", "نصب پروژه"
+    CONSUMPTION = "consume", "مصرفی"
+    EQUIPMENT = "equipment", "تجهیزات سازمانی"
 
 
 class GoodsRequest(models.Model):
@@ -107,12 +114,24 @@ class GoodsRequest(models.Model):
     item = models.ForeignKey("Item", null=True, on_delete=models.PROTECT)
     quantity = models.DecimalField(max_digits=14, decimal_places=3)
     purchase = models.BooleanField(default=False)
+    pending_item_data = models.JSONField(default=dict, blank=True, editable=False)
+    purchase_quantity = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
     status = models.CharField(max_length=20, choices=RequestStatus.choices, default=RequestStatus.NEW, db_index=True)
     middle = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+")
     ceo = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+")
     policy = models.CharField(max_length=10, blank=True)
     policy_version = models.PositiveIntegerField(default=0)
     revision = models.PositiveIntegerField(default=0)
+    reservation_expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    confirmed_quantity = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
+    proposed_item = models.ForeignKey("Item", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    proposed_item_confirmed = models.BooleanField(default=False)
+    approved_amount = models.DecimalField(max_digits=16, decimal_places=0, null=True, blank=True)
+    funded_amount = models.DecimalField(max_digits=16, decimal_places=0, null=True, blank=True)
+    settled_at = models.DateTimeField(null=True, blank=True)
+    discrepancy = models.TextField(blank=True)
+    custodian = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="custody")
+    transfer_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     spec_text = models.TextField("مشخصات ارسالی انبار به متقاضی", blank=True)
     requester_note = models.TextField("مشخصات مورد نظر متقاضی", blank=True)
     spec_round = models.PositiveIntegerField("دور تبادل مشخصات", default=0)
@@ -125,9 +144,107 @@ class GoodsRequest(models.Model):
     purchase_receipt_image = models.FileField(
         "تصویر رسید خرید", upload_to="purchase_receipts/%Y/%m/", null=True, blank=True
     )
+    finance = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name="مدیر مالی", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="+"
+    )
+    estimated_price_toman = models.DecimalField(
+        "قیمت برآوردی (تومان)", max_digits=16, decimal_places=0, null=True, blank=True
+    )
+    actual_price_toman = models.DecimalField(
+        "قیمت قطعی خرید (تومان)", max_digits=16, decimal_places=0, null=True, blank=True
+    )
+    vendor_name = models.CharField("نام فروشنده", max_length=200, blank=True)
+    payment_method = models.CharField("نحوه پرداخت", max_length=120, blank=True)
+    finance_due_date = models.CharField("تاریخ تأمین مالی", max_length=32, blank=True)
+    finance_note = models.TextField("توضیحات تأمین مالی", blank=True)
+    purchase_receipt_document = models.OneToOneField(
+        "Document", verbose_name="سند ورود خرید", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="purchase_request",
+    )
+    received_confirmed_at = models.DateTimeField("زمان تأیید دریافت توسط متقاضی", null=True, blank=True)
+    received_confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name="تأییدکننده دریافت", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="+",
+    )
 
     class Meta:
         constraints = [models.CheckConstraint(condition=Q(requested_quantity__gt=0, quantity__gt=0), name="positive_goods_request_quantity")]
+
+    @property
+    def holder(self):
+        return self.custodian or self.requester
+
+    @property
+    def holder_id(self):
+        return self.custodian_id or self.requester_id
+
+    @property
+    def paid_amount(self):
+        return sum((row.amount if not row.refund else -row.amount for row in self.payments.all()), Decimal("0"))
+
+    @property
+    def outstanding(self):
+        return self.actual_price_toman - self.paid_amount if self.actual_price_toman is not None else None
+
+    @property
+    def reservation_active(self):
+        return bool(self.reservation_expires_at and self.reservation_expires_at > timezone.now())
+
+
+class PurchasePayment(models.Model):
+    request = models.ForeignKey(GoodsRequest, related_name="payments", on_delete=models.PROTECT)
+    amount = models.DecimalField(max_digits=16, decimal_places=0)
+    refund = models.BooleanField(default=False)
+    reference = models.CharField(max_length=100, unique=True)
+    recipient = models.CharField(max_length=200)
+    advance_holder = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="advances")
+    paid_on = models.DateField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="positive_purchase_payment")]
+
+
+class Clearance(models.Model):
+    employee = models.OneToOneField(settings.AUTH_USER_MODEL, related_name="clearance", on_delete=models.PROTECT)
+    manager = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    warehouse = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+")
+    finance = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+")
+    started_at = models.DateTimeField(auto_now_add=True)
+
+
+class PurchaseChatMessage(models.Model):
+    """گفت‌وگوی بین انباردار و مدیر مالی برای یک درخواست خرید."""
+
+    goods_request = models.ForeignKey(
+        GoodsRequest, on_delete=models.CASCADE, related_name="finance_messages"
+    )
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    message = models.TextField("پیام")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
+class RequestChatMessage(models.Model):
+    """گفت‌وگوی مستقل بین متقاضی و انباردار برای یک قلم درخواست."""
+
+    goods_request = models.ForeignKey(
+        GoodsRequest, on_delete=models.CASCADE, related_name="requester_messages"
+    )
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    message = models.TextField("پیام")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
 
 
 class AuditEvent(models.Model):
@@ -144,10 +261,40 @@ class AuditEvent(models.Model):
     @property
     def status_label(self):
         status = self.details.get("after")
-        if self.kind == "return_requested":
-            return "درخواست مرجوعی ثبت شد"
-        if self.kind == "return_approved":
-            return "مرجوعی تأیید و به انبار وارد شد"
+        labels = {
+            "new_item_purchase": "پیشنهاد خرید کالای جدید به متقاضی ارسال شد",
+            "return_requested": "درخواست مرجوعی ثبت شد",
+            "return_approved": "مرجوعی تأیید و به انبار وارد شد",
+            "delivery_confirmed": "دریافت کالا توسط متقاضی تأیید شد",
+            "adjustment_requested": "درخواست اصلاح موجودی ثبت شد",
+            "adjustment_approved": "اصلاح موجودی توسط مدیرعامل تأیید و ثبت شد",
+            "adjustment_rejected": "درخواست اصلاح موجودی توسط مدیرعامل رد شد",
+            "purchase_receipt_uploaded": "تصویر رسید خرید ثبت شد",
+            "reprice": "بازنگری بودجه برای تصویب مجدد",
+            "complete_invoice": "مستندات فاکتور تکمیل شد",
+            "verify_budget": "بودجه قبلی تطبیق داده شد",
+            "renew_reservation": "رزرو ثبت یا تمدید شد",
+            "release_reservation": "رزرو آزاد شد",
+            "payment_recorded": "پرداخت ثبت شد",
+            "payment_refund": "برگشت وجه ثبت شد",
+            "purchase_settled": "خرید تسویه شد",
+            "propose_item": "پیشنهاد تطبیق کالا",
+            "accept_item": "تطبیق کالا تأیید شد",
+            "approve_item": "تطبیق کالا تصویب شد",
+            "reject_item": "تطبیق کالا رد شد",
+            "report_use": "مصرف یا نصب گزارش شد",
+            "approve_use": "مصرف یا نصب تأیید شد",
+            "reject_use": "مصرف یا نصب رد شد",
+            "transfer": "پیشنهاد انتقال مسئولیت",
+            "accept_transfer": "انتقال مسئولیت پذیرفته شد",
+            "reject_transfer": "انتقال مسئولیت رد شد",
+            "cancel_transfer": "انتقال مسئولیت لغو شد",
+            "dispute_delivery": "اعلام مغایرت تحویل",
+            "resolve_delivery": "نتیجه بررسی مغایرت ثبت شد",
+            "cancelled": "درخواست لغو شد",
+        }
+        if self.kind in labels:
+            return labels[self.kind]
         return RequestStatus(status).label if status in RequestStatus.values else self.kind
 
     def save(self, *args, **kwargs):
@@ -214,6 +361,7 @@ class Task(models.Model):
 class ApprovalPolicy(models.TextChoices):
     NONE = "none", "بدون مجوز"
     MIDDLE = "middle", "فقط مدیر میانی"
+    CEO = "ceo", "فقط مدیرعامل"
     BOTH = "both", "مدیر میانی و سپس مدیرعامل"
 
 
@@ -522,6 +670,7 @@ class ItemBalance(models.Model):
     quantity = models.DecimalField(
         "موجودی", max_digits=16, decimal_places=3, default=Decimal("0")
     )
+    stock_value = models.DecimalField("ارزش موجودی (تومان)", max_digits=24, decimal_places=4, null=True, blank=True)
     updated_at = models.DateTimeField("زمان به‌روزرسانی", auto_now=True)
 
     class Meta:
@@ -736,6 +885,8 @@ class LineDirection(models.TextChoices):
 class DocumentLine(models.Model):
     """یک قلم سند انبار."""
 
+    total_cost = models.DecimalField("بهای کل ردیف (تومان)", max_digits=24, decimal_places=4, null=True, blank=True)
+
     document = models.ForeignKey(
         Document, verbose_name="سند", on_delete=models.CASCADE, related_name="lines"
     )
@@ -830,6 +981,20 @@ class GoodsReturn(models.Model):
         constraints = [models.CheckConstraint(condition=Q(quantity__gt=0), name="positive_goods_return_quantity")]
 
 
+class CustodyUse(models.Model):
+    request = models.ForeignKey(GoodsRequest, on_delete=models.PROTECT, related_name="uses")
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    units = models.ManyToManyField(ItemUnit, related_name="uses", blank=True)
+    evidence = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
+    decided_at = models.DateTimeField(null=True)
+    approved = models.BooleanField(null=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(quantity__gt=0), name="positive_custody_use")]
+
+
 class StockLedgerEntry(models.Model):
     """دفتر گردش موجودی؛ فقط با سند قطعی ثبت می‌شود و تغییرناپذیر است."""
 
@@ -894,3 +1059,51 @@ class DocumentSequence(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_doc_type_display()}: {self.last_number}"
+
+
+class AdjustmentRequestStatus(models.TextChoices):
+    PENDING = "pending", "در انتظار تأیید مدیرعامل"
+    APPROVED = "approved", "تأیید و ثبت شد"
+    REJECTED = "rejected", "رد شد"
+
+
+class StockAdjustmentRequest(models.Model):
+    """درخواست اصلاح موجودی که انباردار ثبت می‌کند و مدیرعامل تأیید/رد می‌نماید."""
+
+    item = models.ForeignKey(
+        "Item", verbose_name="کالا", on_delete=models.PROTECT, related_name="adjustment_requests"
+    )
+    direction = models.CharField("نوع تغییر", max_length=10, choices=LineDirection.choices)
+    quantity = models.DecimalField("مقدار", max_digits=14, decimal_places=3)
+    serial_numbers = models.TextField(
+        "شماره سریال قطعه‌های جدید", blank=True,
+        help_text="برای افزایش کالای سریال‌دار، هر شماره سریال را در یک خط بنویسید.",
+    )
+    units = models.ManyToManyField(
+        "ItemUnit", verbose_name="قطعه‌های کاهشی", blank=True, related_name="adjustment_requests"
+    )
+    reason = models.TextField("علت اصلاح موجودی")
+    status = models.CharField(
+        "وضعیت", max_length=20, choices=AdjustmentRequestStatus.choices,
+        default=AdjustmentRequestStatus.PENDING, db_index=True,
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name="درخواست‌کننده", on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField("زمان ثبت", auto_now_add=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name="بررسی‌کننده", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="+",
+    )
+    reviewed_at = models.DateTimeField("زمان بررسی", null=True, blank=True)
+    review_note = models.TextField("توضیحات مدیرعامل", blank=True)
+    document = models.OneToOneField(
+        "Document", verbose_name="سند اصلاح ثبت‌شده", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="adjustment_request",
+    )
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="positive_adjustment_request_quantity"),
+        ]

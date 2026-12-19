@@ -9,6 +9,10 @@ app_name = "accounts"
 urlpatterns = [
     path("profile/", views.my_account, name="my_account"),
     path("profile/verify-email/<str:token>/", views.verify_email, name="verify_email"),
+    path("profile/bale/start/", views.bale_link_start, name="bale_link_start"),
+    path("profile/bale/verify/", views.bale_link_verify, name="bale_link_verify"),
+    path("password/reset/bale/", views.bale_password_reset, name="bale_password_reset"),
+    path("password/reset/bale/confirm/", views.bale_password_reset_confirm, name="bale_password_reset_confirm"),
     path("profile/signature/", signatures.profile, name="signature"),
     path(
         "login/",

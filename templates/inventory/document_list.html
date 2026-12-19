@@ -12,8 +12,7 @@
     <div class="page-actions">
       <a class="btn btn-success" href="{% url 'inventory:document_create' 'receipt' %}">ثبت ورود</a>
       <a class="btn btn-primary" href="{% url 'inventory:requests_ready' %}">ثبت خروج</a>
-      <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'opening' %}">افتتاحیه</a>
-      <a class="btn btn-ghost" href="{% url 'inventory:document_create' 'adjustment' %}">اصلاح موجودی</a>
+      <a class="btn btn-ghost" href="{% url 'inventory:adjustment_list' %}">درخواست اصلاح موجودی</a>
     </div>
   {% endif %}
 </div>

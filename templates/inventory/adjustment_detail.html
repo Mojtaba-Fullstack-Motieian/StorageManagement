@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}درخواست اصلاح موجودی #{{ adj.pk }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>درخواست اصلاح موجودی ADJ-REQ-{{ adj.pk }}</h1>
+    <div class="subtitle">وضعیت: {{ adj.get_status_display }}</div>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-ghost" href="{% url 'inventory:adjustment_list' %}">بازگشت به فهرست</a>
+  </div>
+</div>
+
+<div class="card">
+  <p><strong>کالا:</strong> <a href="{% url 'inventory:item_detail' adj.item.pk %}">{{ adj.item.name }}</a> ({{ adj.item.internal_code }}) — موجودی فعلی: <strong>{{ adj.item.stock|qty }} {{ adj.item.get_unit_display }}</strong></p>
+  <p><strong>نوع تغییر:</strong> {{ adj.get_direction_display }}</p>
+  <p><strong>مقدار:</strong> {{ adj.quantity|qty }} {{ adj.item.get_unit_display }}</p>
+  {% if adj.serial_numbers %}<p><strong>شماره سریال‌های جدید:</strong><br><span dir="ltr">{{ adj.serial_numbers|linebreaksbr }}</span></p>{% endif %}
+  {% if adj.units.exists %}
+    <p><strong>قطعه‌های انتخاب‌شده برای کاهش:</strong>
+      {% for u in adj.units.all %}{{ u.internal_id }}{% if u.serial_number %} ({{ u.serial_number }}){% endif %}{% if not forloop.last %}، {% endif %}{% endfor %}
+    </p>
+  {% endif %}
+  <p><strong>علت درخواست:</strong> {{ adj.reason|linebreaksbr }}</p>
+  <p><strong>درخواست‌کننده:</strong> {{ adj.requested_by.display_name }} — {{ adj.created_at|jalali }}</p>
+  {% if adj.reviewed_by %}
+    <hr>
+    <p><strong>بررسی‌کننده:</strong> {{ adj.reviewed_by.display_name }} — {{ adj.reviewed_at|jalali }}</p>
+    {% if adj.review_note %}<p><strong>توضیحات مدیرعامل:</strong> {{ adj.review_note|linebreaksbr }}</p>{% endif %}
+    {% if adj.document %}<p><strong>سند اصلاح ثبت‌شده:</strong> <a href="{% url 'inventory:document_detail' adj.document.pk %}">{{ adj.document.number }}</a></p>{% endif %}
+  {% endif %}
+</div>
+
+{% if user.role == "ceo" and adj.status == "pending" %}
+<div class="card editor-card">
+  <h2>تصمیم مدیرعامل</h2>
+  <form class="editor-form" method="post">
+    {% csrf_token %}
+    <div class="field">
+      <label for="id_review_note">توضیحات / علت رد (برای رد الزامی است)</label>
+      <textarea id="id_review_note" name="review_note" rows="3" class="form-input"></textarea>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <button type="submit" name="decision" value="approve" class="btn btn-success">تأیید و ثبت قطعی اصلاح موجودی (با درج امضا)</button>
+      <button type="submit" name="decision" value="reject" class="btn btn-danger">رد درخواست</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

@@ -14,10 +14,11 @@
   {{ form.units_json }}
   <span hidden data-role="delete-holder">{{ form.DELETE }}</span>
 
+  <div id="document-category-{{ line_index }}" data-role="category-filter" class="category-levels"></div>
   <div class="line-grid">
     <div class="field {% if form.item.errors %}has-error{% endif %}">
       <label>کالا</label>
-      <input type="text" class="form-input" data-role="item-filter" placeholder="جست‌وجوی سریع کالا…" autocomplete="off">
+      <div class="item-search-results" data-role="item-results" hidden></div>
       {{ form.item }}
       {% for error in form.item.errors %}<span class="error-text">{{ error }}</span>{% endfor %}
     </div>

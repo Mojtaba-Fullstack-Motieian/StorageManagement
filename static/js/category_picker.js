@@ -112,6 +112,25 @@ function mountCategoryPicker(container, categories, {value = "", onChange, inclu
   return children;
 }
 
+function setupItemCategoryFilter(container, select, categories, itemCategories) {
+  const options = Array.from(select.options);
+  const children = mountCategoryPicker(container, categories, {
+    onChange(root) {
+      const branch = new Set([root]);
+      for (const id of branch) {
+        for (const child of children.get(id) || []) branch.add(child.id);
+      }
+      const previous = select.value;
+      select.replaceChildren(...options.filter(option =>
+        !root || !option.value || branch.has(String(itemCategories[option.value]))
+      ));
+      select.value = previous;
+      if (select.selectedIndex < 0) select.value = "";
+      if (previous !== select.value) select.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+  });
+}
+
 document.querySelectorAll("[data-search-category]").forEach(wrapper => {
   const fallback = wrapper.querySelector("[data-category-fallback]");
   const select = fallback.querySelector("select");

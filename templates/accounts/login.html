@@ -25,6 +25,9 @@
       </div>
       <input type="hidden" name="next" value="{{ next }}">
       <button type="submit" class="btn btn-primary btn-block btn-lg">ورود</button>
+      <div style="text-align:center;margin-top:12px">
+        <a href="{% url 'accounts:bale_password_reset' %}" class="small">فراموشی رمز عبور (بازیابی با پیام‌رسان بله)</a>
+      </div>
     </form>
   </div>
 </div>

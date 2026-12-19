@@ -34,7 +34,9 @@
   </div>
 {% endif %}
 
-{{ item_meta_json|json_script:"item-meta" }}
+{{ item_meta|json_script:"item-meta" }}
+{{ document_categories|json_script:"document-categories" }}
+{{ item_categories|json_script:"document-item-categories" }}
 
 <form method="post" id="document-form" class="editor-form" novalidate
       data-doc-type="{{ doc_type }}"
@@ -89,5 +91,6 @@
 {% block extra_scripts %}
   <script src="{% static 'vendor/jalalidatepicker/jalalidatepicker.min.js' %}"></script>
   <script src="{% static 'js/form_dates.js' %}"></script>
-  <script src="{% static 'js/document_form.js' %}"></script>
+  <script src="{% static 'js/category_picker.js' %}?v=3"></script>
+  <script src="{% static 'js/document_form.js' %}?v=5"></script>
 {% endblock %}

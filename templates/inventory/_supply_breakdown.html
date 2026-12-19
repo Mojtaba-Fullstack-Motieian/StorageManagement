@@ -1,0 +1,14 @@
+{% load wms_extras %}
+<section class="supply-plan" aria-live="polite"{% if preview %} data-supply-preview hidden{% endif %}>
+  <div class="supply-head">
+    <strong>{% if preview %}پیش‌نمایش تأمین{% else %}تأمین {{ plan.name }}{% endif %}</strong>
+    <span>مجموع: <b data-supply-total>{{ plan.total|qty }}</b> <span data-supply-unit>{{ plan.unit }}</span></span>
+  </div>
+  <div class="supply-bar" aria-hidden="true"><span style="width:{% widthratio plan.stock plan.total 100 %}%"></span></div>
+  <div class="supply-parts">
+    <div>از انبار <b data-supply-stock>{{ plan.stock|qty }}</b> <span data-supply-unit>{{ plan.unit }}</span></div>
+    <div>از خرید <b data-supply-buy>{{ plan.purchase|qty }}</b> <span data-supply-unit>{{ plan.unit }}</span></div>
+  </div>
+  {% if preview %}<p data-supply-info></p>{% endif %}
+  <p data-supply-split{% if not plan.stock or not plan.purchase %} hidden{% endif %}>سهم انبار پس از دریافت مجوز خودش قابل تحویل است. خرید باقی‌مانده جداگانه پیگیری می‌شود.</p>
+</section>

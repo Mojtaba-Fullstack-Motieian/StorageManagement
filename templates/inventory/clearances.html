@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}تسویه پرسنل{% endblock %}
+{% block content %}
+<div class="page-head"><h1>تسویه پرسنل</h1></div>
+<section class="card">
+<p>پس از رفع موانع، مدیر تسویه را آغاز می‌کند. ثبت درخواست جدید و دریافت کالا تا لغو تسویه یا غیرفعال‌سازی بسته می‌شود.</p>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>نام</th><th>موانع</th><th>مدیر</th><th>انبار</th><th>مالی</th><th>اقدام</th></tr></thead>
+<tbody>{% for person in rows %}<tr>
+<td>{{ person.display_name }}</td><td>{{ person.reasons|join:"، "|default:"—" }}</td>
+<td>{{ person.clearance.manager.display_name|default:"—" }}</td><td>{{ person.clearance.warehouse.display_name|default:"—" }}</td><td>{{ person.clearance.finance.display_name|default:"—" }}</td>
+<td><form method="post">{% csrf_token %}<input type="hidden" name="employee" value="{{ person.pk }}">
+{% if person.can_start %}
+{% if person.clearance %}<button class="btn" name="action" value="cancel">لغو تسویه</button>
+{% elif not person.reasons %}<button class="btn btn-primary" name="action" value="start">شروع تسویه</button>{% endif %}
+{% elif person.clearance and not person.reasons %}
+{% if user.role == "finance" or user.role == "storekeeper" %}<button class="btn btn-primary" name="action" value="approve">تأیید تسویه</button>{% endif %}
+{% endif %}</form></td></tr>
+{% empty %}<tr><td colspan="6">موردی برای بررسی وجود ندارد.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% endblock %}

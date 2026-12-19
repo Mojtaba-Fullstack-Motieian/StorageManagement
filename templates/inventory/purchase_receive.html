@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}ثبت ورود کالای خریداری‌شده به انبار{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>ثبت ورود کالای خریداری‌شده به انبار</h1>
+    <div class="subtitle">درخواست REQ-{{ req.case_id|default:req.pk }} — قلم {{ req.position }} | متقاضی: {{ req.requester.display_name }}</div>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-ghost" href="{% url 'inventory:request_line' req.pk %}">بازگشت به درخواست</a>
+  </div>
+</div>
+
+<div class="card">
+  <h2>مشخصات خرید</h2>
+  <p><strong>شرح درخواست:</strong> {{ req.description }} — مقدار مورد نیاز متقاضی: <strong>{{ req.quantity|qty }} {{ req.requested_unit }}</strong></p>
+  <p><strong>نوع استفاده:</strong> {{ req.get_purpose_display|default:"مشخص نشده" }}</p>
+  {% if req.vendor_name %}<p><strong>فروشنده:</strong> {{ req.vendor_name }}</p>{% endif %}
+  {% if req.estimated_price_toman %}<p><strong>قیمت برآوردی:</strong> {{ req.estimated_price_toman }} تومان{% if req.actual_price_toman %} | <strong>قیمت قطعی:</strong> {{ req.actual_price_toman }} تومان{% endif %}</p>{% endif %}
+  {% if req.purchase_receipt_image %}<p><strong>رسید خرید:</strong> <a href="{{ req.purchase_receipt_image.url }}" target="_blank" rel="noopener">مشاهده رسید</a></p>{% endif %}
+</div>
+
+<div class="card editor-card">
+  <h2>ثبت سند ورود</h2>
+  {% if pending_item %}
+    <p>کالای مصوب: <strong>{{ pending_item }}</strong>. با ثبت این رسید، کالا و موجودی آن در انبار ثبت می‌شوند.</p>
+  {% else %}
+    <p class="help-text">فقط کالای مصوب قابل ورود است. برای تغییر کالا، به درخواست برگردید و پیشنهاد تطبیق را ثبت کنید.</p>
+  {% endif %}
+
+  <form class="editor-form" method="post" novalidate>
+    {% csrf_token %}
+    {% for error in form.non_field_errors %}<div class="message message-error">{{ error }}</div>{% endfor %}
+    {% if not pending_item %}{% include "partials/_field.html" with field=form.item %}{% endif %}
+    {% include "partials/_field.html" with field=form.received_quantity %}
+    <div id="serial-numbers-wrap"{% if pending_item and not pending_item.is_serial_tracked %} hidden{% endif %}>
+      {% include "partials/_field.html" with field=form.serial_numbers %}
+    </div>
+    <div>
+      <button type="submit" class="btn btn-success">ثبت قطعی سند ورود به انبار و انتقال به «آماده تحویل»</button>
+    </div>
+  </form>
+</div>
+{{ serial_item_ids|json_script:"serial-item-ids" }}
+{% endblock %}
+{% block extra_scripts %}
+<script>
+(function () {
+  const serialIds = new Set(JSON.parse(document.getElementById("serial-item-ids").textContent).map(String));
+  const select = document.getElementById("id_item");
+  const wrap = document.getElementById("serial-numbers-wrap");
+  if (!select || !wrap) return;
+  const sync = () => {
+    wrap.style.display = serialIds.has(select.value) ? "" : "none";
+  };
+  select.addEventListener("change", sync);
+  sync();
+})();
+</script>
+{% endblock %}

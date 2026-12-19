@@ -1,51 +1,48 @@
-function setupCategoryFilter(container, select) {
-  const categories = JSON.parse(document.getElementById("review-categories").textContent);
-  const itemCategories = JSON.parse(document.getElementById("item-categories").textContent);
-  const options = Array.from(select.options);
-  function filterItems(root) {
-    const branch = new Set([root]);
-    for (const id of branch) {
-      for (const child of children.get(id) || []) branch.add(child.id);
-    }
-    const previous = select.value;
-    select.replaceChildren(...options.filter(option =>
-      !root || !option.value || branch.has(String(itemCategories[option.value]))
-    ));
-    select.value = previous;
-    if (select.selectedIndex < 0) select.value = "";
-    if (previous !== select.value) select.dispatchEvent(new Event("change"));
+document.querySelectorAll("[data-review-form]").forEach(form => {
+  const section = form.querySelector("[data-decision-section]");
+  const select = section.querySelector('select[name="item"]');
+  const quantity = section.querySelector('[name="quantity"]');
+  const preview = section.querySelector("[data-supply-preview]");
+  const stockField = section.querySelector('[name="preview_stock"]');
+  const read = id => JSON.parse(document.getElementById(id).textContent);
+  const stocks = read("item-stock-info");
+  const format = new Intl.NumberFormat("fa-IR", {maximumFractionDigits: 3});
+  const display = value => format.format(value);
+
+  function refresh() {
+    const info = stocks[select.value];
+    const total = Number(quantity.value || form.dataset.requestedQty);
+    stockField.value = "";
+    preview.hidden = !info || !(total > 0);
+    if (preview.hidden) return;
+    const stock = Math.min(total, Number(info.free));
+    const buy = Number((total - stock).toFixed(3));
+    stockField.value = stock.toFixed(3);
+    preview.querySelector("[data-supply-total]").textContent = display(total);
+    preview.querySelector("[data-supply-stock]").textContent = display(stock);
+    preview.querySelector("[data-supply-buy]").textContent = display(buy);
+    preview.querySelectorAll("[data-supply-unit]").forEach(node => { node.textContent = info.unit; });
+    preview.querySelector(".supply-bar span").style.width = (stock / total * 100) + "%";
+    preview.querySelector("[data-supply-split]").hidden = !stock || !buy;
+    preview.querySelector("[data-supply-info]").textContent =
+      "موجودی آزاد: " + display(info.free) + " " + info.unit +
+      (Number(info.reserved) ? " · رزرو سایر درخواست‌ها: " + display(info.reserved) : "") +
+      " · پیشنهاد ابتدا برای تأیید متقاضی ارسال می‌شود.";
   }
 
-  const children = mountCategoryPicker(container, categories, {onChange: filterItems});
-}
-
-document.querySelectorAll("[data-review-form]").forEach((form) => {
-  const updateSections = () => {
-    const choice = form.querySelector('input[name="decision"]:checked')?.value;
-    form.querySelectorAll("[data-decision-section]").forEach((section) => {
-      const visible = section.dataset.decisionSection.split(" ").includes(choice);
-      section.hidden = !visible;
-      section.querySelectorAll("input, select, textarea").forEach((input) => {
-        input.disabled = !visible;
-      });
+  function showSelection() {
+    section.hidden = !form.querySelector('input[name="decision"]:checked');
+    section.querySelectorAll("input, select, textarea, button").forEach(field => {
+      field.disabled = section.hidden;
     });
-  };
-  form.querySelectorAll('input[name="decision"]').forEach((input) => {
-    input.addEventListener("change", updateSections);
-  });
-
-  const itemSelect = form.querySelector('select[name="item"]');
-  const matchLabel = form.querySelector("[data-match-label]");
-  const classesEl = document.getElementById("item-classes");
-  if (itemSelect && matchLabel && classesEl) {
-    const classes = JSON.parse(classesEl.textContent);
-    const syncLabel = () => {
-      const itemClass = classes[itemSelect.value];
-      matchLabel.textContent = itemClass === "general" ? "بررسی و ارسال برای مدیر" : "بررسی و ارسال برای متقاضی";
-    };
-    itemSelect.addEventListener("change", syncLabel);
-    setupCategoryFilter(form.querySelector("[data-category-filter]"), itemSelect);
-    syncLabel();
+    refresh();
   }
-  updateSections();
+
+  setupItemCategoryFilter(form.querySelector("[data-category-filter]"), select,
+    read("review-categories"), read("item-categories"));
+  form.querySelector('[name="decision"]').addEventListener("change", showSelection);
+  select.addEventListener("change", refresh);
+  quantity.addEventListener("input", refresh);
+  window.addEventListener("pageshow", showSelection);
+  showSelection();
 });

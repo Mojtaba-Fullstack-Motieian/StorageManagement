@@ -18,7 +18,8 @@
   var container = document.getElementById("line-container");
   var template = document.getElementById("empty-line-template");
   var totalForms = form.querySelector('input[name$="-TOTAL_FORMS"]');
-  var optionCache = new WeakMap();
+  var categories = JSON.parse(document.getElementById("document-categories").textContent);
+  var itemCategories = JSON.parse(document.getElementById("document-item-categories").textContent);
 
   function unitsUrlFor(itemId) {
     return UNITS_URL.replace("/0/", "/" + itemId + "/");
@@ -211,13 +212,19 @@
       return;
     }
 
-    hint.innerHTML =
-      "موجودی فعلی: <strong>" + meta.stock + " " + meta.unit + "</strong>" +
-      (meta.is_serial ? ' — <span class="badge badge-serial">رهگیری تک‌قطعه‌ای</span>' : "");
+    var stock = document.createElement("strong");
+    stock.textContent = meta.stock + " " + meta.unit;
+    hint.textContent = "موجودی فعلی: ";
+    hint.appendChild(stock);
 
     if (!meta.is_serial) {
       return;
     }
+
+    var badge = document.createElement("span");
+    badge.className = "badge badge-serial";
+    badge.textContent = "رهگیری تک‌قطعه‌ای";
+    hint.append(" — ", badge);
 
     if (isOutgoing(card)) {
       unitBlock.hidden = false;
@@ -242,68 +249,25 @@
   /* ------------------------------------------------------------------ */
   /* پیوند رویدادهای یک قلم                                              */
   /* ------------------------------------------------------------------ */
-  function filterOptions(select, query) {
-    var cache = optionCache.get(select);
-    if (!cache) {
-      cache = Array.prototype.map.call(select.options, function (option) {
-        return { value: option.value, text: option.textContent };
-      });
-      optionCache.set(select, cache);
-    }
-    var selectedValue = select.value;
-    var needle = (query || "").trim().toLowerCase();
-    select.innerHTML = "";
-    cache.forEach(function (entry) {
-      if (entry.value === "") {
-        select.appendChild(new Option(entry.text, entry.value, false, selectedValue === ""));
-        return;
-      }
-      if (needle && entry.text.toLowerCase().indexOf(needle) === -1) return;
-      select.appendChild(new Option(entry.text, entry.value, false, selectedValue === entry.value));
-    });
-    if (selectedValue && !Array.prototype.some.call(select.options, function (option) {
-      return option.value === selectedValue;
-    })) {
-      var original = cache.filter(function (entry) {
-        return entry.value === selectedValue;
-      })[0];
-      if (original) {
-        select.appendChild(new Option(original.text, original.value, false, true));
-      }
-    }
-  }
-
   function bindLine(card) {
     var select = inputBySuffix(card, "item");
-    var filter = el(card, "item-filter");
     var direction = inputBySuffix(card, "direction");
     var search = el(card, "unit-search");
     var removeButton = card.querySelector('[data-action="remove-line"]');
 
     if (select) {
+      if (categories.length) {
+        setupItemCategoryFilter(el(card, "category-filter"), select, categories, itemCategories);
+      }
       select.addEventListener("change", function () {
         refreshLine(card);
       });
-      if (!optionCache.has(select)) {
-        optionCache.set(
-          select,
-          Array.prototype.map.call(select.options, function (option) {
-            return { value: option.value, text: option.textContent };
-          })
-        );
-      }
       if (select.value) {
         refreshLine(card, {
           keepSerials: true,
           keepUnits: true,
         });
       }
-    }
-
-    if (filter) {
-      filter.addEventListener("input", function () {
-        filterOptions(select, filter.value);
-      });
     }
 
     if (direction) {
@@ -377,7 +341,7 @@
     totalForms.value = String(index + 1);
     var card = container.lastElementChild;
     bindLine(card);
-    var filter = el(card, "item-filter");
+    var filter = setupItemSearch(inputBySuffix(card, "item"));
     if (filter) filter.focus();
     renumber();
   }

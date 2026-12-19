@@ -5,12 +5,13 @@ from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import models, transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
-from .forms import MyAccountEmailForm, UserForm
+from . import bale
+from .forms import MyAccountPhoneForm, UserForm
 from .models import Role, User
 from inventory.workflow import audit
 
@@ -63,6 +64,9 @@ def user_edit(request, pk):
     form = UserForm(request.POST or None, instance=user)
     if request.method == "POST" and form.is_valid():
         form.save()
+        if previous and not user.is_active:
+            from inventory.models import Clearance
+            Clearance.objects.filter(employee=user).delete()
         audit(request.user, "account_deactivated" if previous and not user.is_active else "account_updated",
               f"USER-{user.pk}", details={"before": previous, "after": user.is_active})
         messages.success(request, "تغییرات کاربر ذخیره شد.")
@@ -96,45 +100,123 @@ EMAIL_VERIFY_SALT = "accounts.email_verify"
 @require_http_methods(["GET", "POST"])
 def my_account(request):
     user = request.user
-    form = MyAccountEmailForm(
+    form = MyAccountPhoneForm(
         request.POST or None,
         user=user,
-        initial={"email": user.email},
+        initial={"phone": user.phone},
     )
     if request.method == "POST" and form.is_valid():
-        new_email = form.cleaned_data["email"]
-        if new_email != (user.email or "").lower() or not user.email_verified:
-            user.email = new_email
-            user.email_verified = False
-            user.save(update_fields=["email", "email_verified"])
-            token = signing.dumps(
-                {"uid": user.pk, "email": new_email},
-                salt=EMAIL_VERIFY_SALT,
-            )
-            verify_url = request.build_absolute_uri(
-                reverse("accounts:verify_email", args=[token])
-            )
-            send_mail(
-                subject="تایید ایمیل حساب کاربری انبار",
-                message=(
-                    f"سلام {user.display_name}،\n\n"
-                    "برای تایید ایمیل خود در سامانه انبار روی لینک زیر کلیک کنید:\n"
-                    f"{verify_url}\n\n"
-                    "این لینک تا ۲۴ ساعت معتبر است."
-                ),
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[new_email],
-                fail_silently=False,
-            )
-            messages.success(
-                request,
-                f"لینک تایید به ایمیل «{new_email}» ارسال شد. لطفاً ایمیل خود را بررسی کنید.",
-            )
-        else:
-            messages.info(request, "این ایمیل قبلاً تایید شده است.")
+        user.phone = form.cleaned_data["phone"]
+        user.save(update_fields=["phone"])
+        messages.success(request, "شماره موبایل شما با موفقیت ذخیره شد.")
         return redirect("accounts:my_account")
 
-    return render(request, "accounts/my_account.html", {"form": form})
+    return render(
+        request,
+        "accounts/my_account.html",
+        {
+            "form": form,
+            "bale_bot_username": bale.get_bot_username(),
+            "bale_configured": bool(bale.get_bot_token()),
+            "bale_link_code": request.session.get("bale_link_code", ""),
+        },
+    )
+
+
+@login_required
+@require_http_methods(["POST"])
+def bale_link_start(request):
+    code = bale.make_link_code(request.user.pk)
+    request.session["bale_link_code"] = code
+    messages.info(
+        request,
+        f"کد اتصال «{code}» ساخته شد. این کد را به ربات بله ارسال کنید و سپس دکمه «بررسی اتصال بله» را بزنید.",
+    )
+    return redirect("accounts:my_account")
+
+
+@login_required
+@require_http_methods(["POST"])
+def bale_link_verify(request):
+    code = request.session.get("bale_link_code")
+    if not code:
+        messages.error(request, "ابتدا دکمه «دریافت کد اتصال بله» را بزنید.")
+        return redirect("accounts:my_account")
+    chat_id = bale.find_chat_id_for_code(code)
+    if not chat_id:
+        messages.warning(
+            request,
+            "هنوز پیامی با این کد در ربات بله پیدا نشد. مطمئن شوید کد را دقیق به ربات فرستاده‌اید و دوباره امتحان کنید.",
+        )
+        return redirect("accounts:my_account")
+    request.user.bale_chat_id = chat_id
+    request.user.bale_verified = True
+    request.user.save(update_fields=["bale_chat_id", "bale_verified"])
+    request.session.pop("bale_link_code", None)
+    bale.send_bale_message(chat_id, f"حساب کاربری «{request.user.username}» با موفقیت به سامانه انبار متصل شد.")
+    messages.success(request, "حساب بله شما با موفقیت متصل و تایید شد.")
+    return redirect("accounts:my_account")
+
+
+@require_http_methods(["GET", "POST"])
+def bale_password_reset(request):
+    if request.method == "POST":
+        identifier = (request.POST.get("username") or "").strip()
+        user = (
+            User.objects.filter(
+                is_active=True, bale_verified=True
+            )
+            .filter(
+                models.Q(username__iexact=identifier) | models.Q(phone=identifier)
+            )
+            .exclude(bale_chat_id="")
+            .first()
+        )
+        if user:
+            code, token = bale.generate_otp_token(user.pk)
+            ok, err = bale.send_bale_message(
+                user.bale_chat_id,
+                f"کد تغییر رمز عبور سامانه انبار: {code}\n(این کد تا ۱۰ دقیقه معتبر است)",
+            )
+            if not ok:
+                messages.error(request, f"خطا در ارسال پیام به بله: {err}")
+                return redirect("accounts:bale_password_reset")
+            request.session["bale_reset_uid"] = user.pk
+            request.session["bale_reset_token"] = token
+        messages.info(
+            request,
+            "اگر نام کاربری معتبر و متصل به بله باشد، کد ۶ رقمی به پیام‌رسان بله ارسال شد.",
+        )
+        return redirect("accounts:bale_password_reset_confirm")
+    return render(request, "accounts/bale_password_reset.html")
+
+
+@require_http_methods(["GET", "POST"])
+def bale_password_reset_confirm(request):
+    uid = request.session.get("bale_reset_uid")
+    token = request.session.get("bale_reset_token")
+    if not uid or not token:
+        messages.error(request, "درخواست تغییر رمز فعال نیست. لطفاً دوباره شروع کنید.")
+        return redirect("accounts:bale_password_reset")
+    if request.method == "POST":
+        code = (request.POST.get("code") or "").strip()
+        pw1 = request.POST.get("new_password1") or ""
+        pw2 = request.POST.get("new_password2") or ""
+        if not bale.verify_otp_token(token, uid, code):
+            messages.error(request, "کد تایید نامعتبر یا منقضی شده است.")
+        elif len(pw1) < 6:
+            messages.error(request, "رمز عبور جدید باید حداقل ۶ کاراکتر باشد.")
+        elif pw1 != pw2:
+            messages.error(request, "رمز عبور جدید و تکرار آن یکسان نیستند.")
+        else:
+            user = get_object_or_404(User, pk=uid, is_active=True)
+            user.set_password(pw1)
+            user.save(update_fields=["password"])
+            request.session.pop("bale_reset_uid", None)
+            request.session.pop("bale_reset_token", None)
+            messages.success(request, "رمز عبور شما با موفقیت تغییر کرد. اکنون وارد شوید.")
+            return redirect("accounts:login")
+    return render(request, "accounts/bale_password_reset_confirm.html")
 
 
 @login_required

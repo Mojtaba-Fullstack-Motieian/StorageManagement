@@ -12,6 +12,7 @@ class Role(models.TextChoices):
     EMPLOYEE = "employee", "کاربر عادی"
     MIDDLE = "middle", "مدیر میانی"
     CEO = "ceo", "مدیرعامل"
+    FINANCE = "finance", "مدیر مالی"
 
 
 class User(AbstractUser):
@@ -22,6 +23,8 @@ class User(AbstractUser):
     )
     phone = models.CharField("تلفن", max_length=20, blank=True)
     email_verified = models.BooleanField("تایید ایمیل", default=False)
+    bale_chat_id = models.CharField("شناسه بله", max_length=64, blank=True)
+    bale_verified = models.BooleanField("تایید بله", default=False)
     signature_png = models.BinaryField(null=True, editable=False)
     supervisor = models.ForeignKey(
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="subordinates"
@@ -40,6 +43,11 @@ class User(AbstractUser):
 
     def clean(self):
         super().clean()
+        if self.pk and not self.is_active and User.objects.filter(pk=self.pk, is_active=True).exists():
+            from inventory.clearance import deactivation_error
+            message = deactivation_error(self)
+            if message:
+                raise ValidationError(message)
         if self.role == Role.CEO and self.is_active:
             qs = User.objects.filter(role=Role.CEO, is_active=True)
             if self.pk:

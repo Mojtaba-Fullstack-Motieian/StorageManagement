@@ -43,7 +43,7 @@ class RolePermissionTests(TestCase):
         self.item.refresh_from_db()
         self.assertEqual(self.item.stock, 0)
 
-    def test_ceo_cannot_post_adjustment(self):
+    def test_storekeeper_cannot_post_adjustment_and_ceo_can(self):
         f.stock_up(self.item, 10, self.keeper)
         document = f.new_document(
             DocumentType.ADJUSTMENT, self.keeper, adjustment_reason="اصلاح"
@@ -51,9 +51,13 @@ class RolePermissionTests(TestCase):
         f.add_bulk_line(document, self.item, 1)
 
         with self.assertRaises(PermissionDenied):
-            services.post_document(document.pk, self.manager)
+            services.post_document(document.pk, self.keeper)
 
-    def test_storekeeper_can_post_opening_and_adjustment(self):
+        services.post_document(document.pk, self.manager)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.stock, 11)
+
+    def test_storekeeper_can_post_opening_and_ceo_posts_adjustment(self):
         opening = f.new_document(DocumentType.OPENING, self.keeper)
         f.add_bulk_line(opening, self.item, 50)
         services.post_document(opening.pk, self.keeper)
@@ -64,7 +68,7 @@ class RolePermissionTests(TestCase):
             DocumentType.ADJUSTMENT, self.keeper, adjustment_reason="شمارش"
         )
         f.add_bulk_line(adjustment, self.item, 5, direction="out")
-        services.post_document(adjustment.pk, self.keeper)
+        services.post_document(adjustment.pk, self.manager)
         self.item.refresh_from_db()
         self.assertEqual(self.item.stock, 45)
 

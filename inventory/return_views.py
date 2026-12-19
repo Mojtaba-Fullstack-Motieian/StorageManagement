@@ -6,7 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
@@ -19,20 +19,34 @@ from .services import PostingError, next_document_number, post_document
 from .workflow import active_users, audit
 
 
-OPERATIONAL = (Role.EMPLOYEE, Role.MIDDLE, Role.CEO, Role.STOREKEEPER)
+OPERATIONAL = (Role.EMPLOYEE, Role.MIDDLE, Role.CEO, Role.STOREKEEPER, Role.FINANCE)
 
 
 def delivered_requests():
     return GoodsRequest.objects.filter(
         status=RequestStatus.DELIVERED, document__status=DocumentStatus.POSTED,
         document__doc_type=DocumentType.ISSUE,
-    ).select_related("item", "requester", "case__project", "document")
+    ).select_related("item", "requester", "custodian", "case__project", "document")
+
+
+def held_by(user):
+    return Q(custodian=user) | Q(custodian__isnull=True, requester=user)
+
+
+def custody_totals(req):
+    returned = sum((row.quantity for row in req.returns.all() if row.approved_at), Decimal("0"))
+    used = sum((row.quantity for row in req.uses.all() if row.approved), Decimal("0"))
+    pending = sum((row.quantity for row in req.returns.all() if not row.approved_at), Decimal("0"))
+    pending += sum((row.quantity for row in req.uses.all() if row.approved is None), Decimal("0"))
+    remaining = req.quantity - returned - used
+    return remaining, pending, remaining - pending
 
 
 def available_units(req):
     return ItemUnit.objects.filter(
         issued_document=req.document, item=req.item, status=ItemUnitStatus.ISSUED,
-    ).exclude(goods_returns__goods_request=req, goods_returns__approved_at__isnull=True).distinct()
+    ).exclude(pk__in=req.returns.filter(approved_at__isnull=True).values("units").exclude(units=None)
+    ).exclude(pk__in=req.uses.exclude(approved=False).values("units").exclude(units=None)).distinct()
 
 
 class ReturnForm(forms.Form):
@@ -52,9 +66,9 @@ class ReturnForm(forms.Form):
     def clean(self):
         data = super().clean()
         quantity = data.get("quantity")
-        reserved = self.req.returns.aggregate(total=Sum("quantity"))["total"] or Decimal("0")
+        available = custody_totals(self.req)[2]
         if quantity is not None:
-            if quantity > self.req.quantity - reserved:
+            if quantity > available:
                 self.add_error("quantity", "مقدار از موجودی قابل مرجوعی بیشتر است.")
             if not unit_allows_decimal(code=self.req.item.unit) and quantity != quantity.to_integral_value():
                 self.add_error("quantity", "مقدار برای این واحد باید عدد صحیح باشد.")
@@ -70,21 +84,18 @@ def holdings(request):
     warehouse = request.GET.get("scope") == "warehouse"
     if warehouse and not request.user.can_post_inout:
         raise PermissionDenied
-    rows = delivered_requests().prefetch_related("returns")
+    rows = delivered_requests().prefetch_related("returns", "uses")
     if not warehouse:
-        rows = rows.filter(requester=request.user)
-    groups = [("امانت", []), ("پروژه", []), ("نوع استفاده مشخص نشده", [])]
+        rows = rows.filter(held_by(request.user))
+    groups = {key: (label, []) for key, label in RequestPurpose.choices}
+    groups[""] = ("نوع استفاده مشخص نشده", [])
     for req in rows.order_by("-created_at", "-pk"):
-        returns = list(req.returns.all())
-        approved = sum((row.quantity for row in returns if row.approved_at), Decimal("0"))
-        pending = sum((row.quantity for row in returns if not row.approved_at), Decimal("0"))
-        if req.quantity - approved <= 0:
+        remaining, pending, available = custody_totals(req)
+        if remaining <= 0 and not req.discrepancy:
             continue
-        row = {"req": req, "remaining": req.quantity - approved, "pending": pending,
-               "available": req.quantity - approved - pending}
-        index = 0 if req.purpose == RequestPurpose.LOAN else 1 if req.purpose == RequestPurpose.PROJECT else 2
-        groups[index][1].append(row)
-    return render(request, "inventory/holdings.html", {"groups": groups, "warehouse": warehouse})
+        row = {"req": req, "remaining": remaining, "pending": pending, "available": available}
+        groups.get(req.purpose, groups[""])[1].append(row)
+    return render(request, "inventory/holdings.html", {"groups": groups.values(), "warehouse": warehouse})
 
 
 @login_required
@@ -93,7 +104,7 @@ def return_create(request, pk):
     if request.user.role not in OPERATIONAL:
         raise PermissionDenied
     with transaction.atomic():
-        req = get_object_or_404(delivered_requests().select_for_update(of=("self",)), pk=pk, requester=request.user)
+        req = get_object_or_404(delivered_requests().filter(held_by(request.user)).select_for_update(of=("self",)), pk=pk, transfer_to=None)
         form = ReturnForm(request.POST or None, req=req)
         if request.method == "POST" and form.is_valid():
             row = GoodsReturn.objects.create(goods_request=req, quantity=form.cleaned_data["quantity"], reason=form.cleaned_data["reason"])
@@ -126,17 +137,18 @@ def return_approve(request, pk):
             request_id = get_object_or_404(GoodsReturn.objects.only("goods_request_id"), pk=pk).goods_request_id
             req = get_object_or_404(delivered_requests().select_for_update(of=("self",)), pk=request_id)
             row = GoodsReturn.objects.select_for_update().get(pk=pk)
+            if req.holder_id == request.user.pk:
+                raise PermissionDenied
             if row.approved_at:
                 messages.info(request, "این مرجوعی قبلاً تأیید شده است.")
                 return redirect("inventory:return_queue")
-            approved = req.returns.filter(approved_at__isnull=False).aggregate(total=Sum("quantity"))["total"] or Decimal("0")
-            if row.quantity > req.quantity - approved:
+            if row.quantity > custody_totals(req)[0] or custody_totals(req)[2] < 0:
                 raise PostingError("مقدار مرجوعی از مقدار باقی‌مانده بیشتر است.")
             today = timezone.localdate()
             document = Document.objects.create(
                 doc_type=DocumentType.RECEIPT, date=today, number=next_document_number(DocumentType.RECEIPT, today),
                 submission_token=uuid.uuid4().hex, created_by=request.user, related_document=req.document,
-                note=f"مرجوعی RET-{row.pk} از {req.requester.display_name}: {row.reason}",
+                note=f"مرجوعی RET-{row.pk} از {req.holder.display_name}: {row.reason}",
             )
             line = DocumentLine.objects.create(document=document, item=req.item, quantity=row.quantity)
             if req.item.is_serial_tracked:
@@ -150,8 +162,7 @@ def return_approve(request, pk):
             row.save(update_fields=["approved_by", "approved_at"])
             event = audit(request.user, "return_approved", f"RET-{row.pk}", goods_request=req, visible=True,
                           details={"return_id": row.pk, "quantity": str(row.quantity), "document": document.number})
-            if req.requester_id != request.user.pk:
-                Notification.objects.create(recipient=req.requester, event=event)
+            Notification.objects.create(recipient=req.holder, event=event)
             messages.success(request, f"مرجوعی تأیید و سند {document.number} ثبت شد.")
     except PostingError as error:
         messages.error(request, error.message)

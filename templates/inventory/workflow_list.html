@@ -11,13 +11,25 @@
     {% endif %}
   </div>
 </div>
+{% if stage_tabs %}
+<div class="card" style="padding:12px 14px">
+  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+    <span class="small muted">فیلتر مرحله:</span>
+    {% for tab in stage_tabs %}
+      <a href="?stage={{ tab.code }}" class="btn btn-sm {% if tab.active %}btn-primary{% else %}btn-ghost{% endif %}">
+        {{ tab.label }} ({{ tab.count }})
+      </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
 <div class="card queue-card">
   <div class="table-wrap">
     <table class="data queue-table">
       <thead><tr><th scope="col">شماره</th><th scope="col">شرح</th><th scope="col">وضعیت</th><th scope="col">زمان ثبت (تهران)</th></tr></thead>
       <tbody>
         {% for row in rows %}
-        <tr>
+        <tr style="cursor:pointer" onclick="window.location='{% url 'inventory:request_detail' row.case_id|default:row.pk %}'">
           <td><a class="queue-number" href="{% url 'inventory:request_detail' row.case_id|default:row.pk %}">REQ-{{ row.case_id|default:row.pk }}</a></td>
           <td>{{ row.description }}</td>
           <td><span class="queue-status queue-status-{{ row.status }}">{{ row.get_status_display }}</span></td>

@@ -58,25 +58,26 @@ class UserForm(forms.ModelForm):
         return user
 
 
-class MyAccountEmailForm(forms.Form):
-    email = forms.EmailField(
-        label="رایانامه (ایمیل)",
+class MyAccountPhoneForm(forms.Form):
+    phone = forms.CharField(
+        label="شماره موبایل",
+        max_length=20,
         required=True,
-        widget=forms.EmailInput(attrs={"class": "form-input", "dir": "ltr"}),
+        widget=forms.TextInput(attrs={"class": "form-input", "dir": "ltr", "placeholder": "09123456789"}),
     )
 
     def __init__(self, *args, user=None, **kwargs):
         self.user = user
         super().__init__(*args, **kwargs)
 
-    def clean_email(self):
-        email = self.cleaned_data["email"].strip().lower()
-        qs = User.objects.filter(email__iexact=email)
+    def clean_phone(self):
+        phone = self.cleaned_data["phone"].strip()
+        qs = User.objects.filter(phone=phone)
         if self.user and self.user.pk:
             qs = qs.exclude(pk=self.user.pk)
         if qs.exists():
-            raise forms.ValidationError("این ایمیل قبلاً برای کاربر دیگری ثبت شده است.")
-        return email
+            raise forms.ValidationError("این شماره موبایل قبلاً برای کاربر دیگری ثبت شده است.")
+        return phone
 
 
 class VerifiedEmailPasswordResetForm(PasswordResetForm):

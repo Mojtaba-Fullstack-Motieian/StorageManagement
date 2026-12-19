@@ -6,8 +6,10 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Q, Sum
 from django.utils import timezone
 
+from accounts.models import Role, User
 from .jalali import jalali_year
 from .workflow import audit, transition
 from .models import (
@@ -50,14 +52,95 @@ def user_can_post(document: Document, user) -> bool:
         return False
     if document.doc_type == DocumentType.ISSUE and not document.goods_request_id:
         return False
-    if document.doc_type in (DocumentType.OPENING, DocumentType.ADJUSTMENT):
+    if document.doc_type == DocumentType.ADJUSTMENT:
+        return getattr(user, "role", None) == Role.CEO
+    if document.doc_type == DocumentType.OPENING:
         return bool(user.can_post_admin_documents)
     return bool(user.can_post_inout)
+
+
+# --------------------------------------------------------------------------
+# رزرو موجودی در درخواست‌های باز
+# --------------------------------------------------------------------------
+
+RESERVED_OPEN_STATES = (
+    RequestStatus.ROUTE,
+    RequestStatus.SPEC_REVIEW,
+    RequestStatus.SPEC_CONFIRMED,
+    RequestStatus.SPLIT_REVIEW,
+    RequestStatus.SPLIT_CONFIRMED,
+    RequestStatus.MIDDLE,
+    RequestStatus.CEO,
+    RequestStatus.READY,
+)
+
+
+def reserved_queryset(item_id=None, exclude_request_id=None):
+    """درخواست‌های بازی که مقدار مشخصی از موجودی انبار را رزرو کرده‌اند."""
+    qs = GoodsRequest.objects.filter(
+        Q(item__isnull=False, reservation_expires_at__gt=timezone.now())
+        & (
+            Q(purchase=False, status__in=RESERVED_OPEN_STATES)
+            | Q(purchase=True, status=RequestStatus.READY, purchase_receipt_document__isnull=False)
+        )
+    )
+    if item_id is not None:
+        qs = qs.filter(item_id=item_id)
+    if exclude_request_id is not None:
+        qs = qs.exclude(pk=exclude_request_id)
+    return qs
+
+
+def reserved_quantities_map(item_ids=None, exclude_request_id=None) -> dict[int, Decimal]:
+    """نقشهٔ item_id -> مجموع مقدار رزروشده."""
+    qs = reserved_queryset(exclude_request_id=exclude_request_id)
+    if item_ids is not None:
+        qs = qs.filter(item_id__in=item_ids)
+    rows = qs.values("item_id").annotate(total=Sum("quantity"))
+    return {row["item_id"]: (row["total"] or Decimal("0")) for row in rows}
+
+
+def reserved_quantity_for(item_id: int, exclude_request_id=None) -> Decimal:
+    total = reserved_queryset(item_id=item_id, exclude_request_id=exclude_request_id).aggregate(
+        total=Sum("quantity")
+    )["total"]
+    return total or Decimal("0")
+
+
+def available_stock_for(item: Item, exclude_request_id=None) -> Decimal:
+    """موجودی آزاد (کل موجودی منهای مقدار رزروشده در درخواست‌های باز دیگر)."""
+    current = (
+        ItemBalance.objects.filter(item_id=item.pk).values_list("quantity", flat=True).first()
+        or Decimal("0")
+    )
+    reserved = reserved_quantity_for(item.pk, exclude_request_id=exclude_request_id)
+    free = current - reserved
+    return free if free > 0 else Decimal("0")
+
+
+def active_reservations_for(item_id: int, exclude_request_id=None):
+    return (
+        reserved_queryset(item_id=item_id, exclude_request_id=exclude_request_id)
+        .select_related("requester", "case")
+        .order_by("created_at", "id")
+    )
 
 
 def assert_can_post(document: Document, user) -> None:
     if not user_can_post(document, user):
         raise PermissionDenied("ثبت قطعی این سند مجاز نیست.")
+
+
+def reserve(req):
+    from django.conf import settings
+    from django.core.exceptions import ValidationError
+
+    item = Item.objects.select_for_update().get(pk=req.item_id)
+    if not item.is_active or available_stock_for(item, req.pk) < req.quantity:
+        raise ValidationError("موجودی آزاد کافی نیست؛ تأمین از خرید یا آزادسازی رزرو را بررسی کنید.")
+    req.reservation_expires_at = timezone.now() + _dt.timedelta(
+        days=getattr(settings, "WAREHOUSE_RESERVATION_DAYS", 7)
+    )
 
 
 # --------------------------------------------------------------------------
@@ -191,9 +274,10 @@ def post_document(document_id: int, user) -> Document:
     with transaction.atomic():
         document = Document.objects.select_for_update().get(pk=document_id)
 
-        if not user.is_authenticated or not user.can_post_inout:
+        if not user.is_authenticated:
             raise PermissionDenied
         if document.status == DocumentStatus.POSTED:
+            assert_can_post(document, user)
             return document
 
         assert_can_post(document, user)
@@ -210,6 +294,8 @@ def post_document(document_id: int, user) -> Document:
         goods_return = getattr(document, "goods_return", None)
         if goods_return:
             source = GoodsRequest.objects.select_for_update().get(pk=goods_return.goods_request_id)
+            if source.holder_id == user.pk:
+                raise PermissionDenied
             if (document.doc_type != DocumentType.RECEIPT or goods_return.approved_at or
                     source.status != RequestStatus.DELIVERED or len(lines) != 1 or
                     lines[0].item_id != source.item_id or lines[0].signed_quantity() != goods_return.quantity or
@@ -223,12 +309,33 @@ def post_document(document_id: int, user) -> Document:
         req = None
         if document.doc_type == DocumentType.ISSUE:
             req = GoodsRequest.objects.select_for_update().get(pk=document.goods_request_id)
+            if user.pk == req.requester_id or document.created_by_id == req.requester_id:
+                raise PermissionDenied("ثبت خروج برای خود مجاز نیست.")
+            recipient = User.objects.select_for_update().get(pk=req.requester_id)
+            if not recipient.is_active or hasattr(recipient, "clearance"):
+                raise PostingError("تحویل به فرد غیرفعال یا در حال تسویه مجاز نیست.")
+            if req.quantity > (req.confirmed_quantity or req.requested_quantity):
+                raise PostingError("مقدار خروج از مقدار مورد تأیید متقاضی بیشتر است.")
+            if req.case_id and not req.reservation_active:
+                raise PostingError("پیش از خروج، رزرو این درخواست را تمدید کنید.")
             item = Item.objects.select_for_update().filter(pk=req.item_id).first()
-            if (req.status != RequestStatus.READY or req.purchase or not item or
-                    not item.is_active or item.consumable is None or item.project_related is None or
-                    not item.approval_policy or
-                    req.policy_version != item.policy_version or len(lines) != 1 or
-                    lines[0].item_id != req.item_id or -lines[0].signed_quantity() != req.quantity):
+            is_arrived_purchase = bool(req.purchase and req.purchase_receipt_document_id)
+            if (
+                req.status != RequestStatus.READY
+                or (req.purchase and not is_arrived_purchase)
+                or not item
+                or not item.is_active
+                or len(lines) != 1
+                or lines[0].item_id != req.item_id
+                or -lines[0].signed_quantity() != req.quantity
+            ):
+                raise PostingError("این سند با درخواست آماده تحویل مطابقت ندارد.")
+            if not is_arrived_purchase and (
+                item.consumable is None
+                or item.project_related is None
+                or not item.approval_policy
+                or req.policy_version != item.policy_version
+            ):
                 raise PostingError("این سند با درخواست آماده تحویل مطابقت ندارد.")
 
         # ترتیب پردازش: ابتدا اقلام افزایشی و سپس کاهشی، تا موجودی میانی منفی نشود.
@@ -242,6 +349,7 @@ def post_document(document_id: int, user) -> Document:
         )
 
         item_ids = sorted({line.item_id for line in lines})
+        list(Item.objects.select_for_update().filter(pk__in=item_ids).order_by("pk"))
 
         missing_balances = [
             ItemBalance(item_id=item_id)
@@ -301,6 +409,9 @@ def post_document(document_id: int, user) -> Document:
 
         for item_id, delta in net_delta.items():
             balance = balances[item_id]
+            if delta < 0 and balance.quantity + delta < reserved_quantity_for(item_id, req.pk if req else None):
+                if balance.quantity + delta >= 0:
+                    raise PostingError("خروج یا اصلاح، موجودی رزروشدهٔ درخواست دیگری را مصرف می‌کند.")
             if balance.quantity + delta < 0:
                 item = Item.objects.get(pk=item_id)
                 raise PostingError(
@@ -400,11 +511,37 @@ def post_document(document_id: int, user) -> Document:
                     created_by=user if user.is_authenticated else None,
                 )
 
+        for line in lines:
+            balance = balances[line.item_id]
+            delta = line.signed_quantity()
+            cost = line.total_cost
+            if goods_return:
+                original = document.related_document.lines.get(item_id=line.item_id)
+                if original.total_cost is not None:
+                    cost = (original.total_cost * delta / original.effective_quantity()).quantize(Decimal(".0001"))
+            if delta < 0:
+                cost = None if balance.stock_value is None else (
+                    balance.stock_value * -delta / balance.quantity
+                ).quantize(Decimal(".0001"))
+            if cost is not None and cost < 0:
+                raise PostingError("بهای ردیف نمی‌تواند منفی باشد.")
+            if line.total_cost != cost:
+                line.total_cost = cost
+                line.save(update_fields=["total_cost"])
+            if not balance.quantity:
+                balance.stock_value = Decimal("0")
+            if balance.stock_value is None or cost is None:
+                balance.stock_value = None
+            else:
+                balance.stock_value += cost if delta > 0 else -cost
+            balance.quantity += delta
+            if not balance.quantity:
+                balance.stock_value = Decimal("0")
+
         for item_id, quantity in running.items():
             balance = balances[item_id]
-            if balance.quantity != quantity:
-                balance.quantity = quantity
-                balance.save(update_fields=["quantity", "updated_at"])
+            balance.quantity = quantity
+            balance.save(update_fields=["quantity", "stock_value", "updated_at"])
 
         document.status = DocumentStatus.POSTED
         document.posted_by = user if user.is_authenticated else None

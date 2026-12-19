@@ -269,7 +269,7 @@ class IdempotencyTests(TestCase):
 class ImmutabilityTests(TestCase):
     def setUp(self):
         self.keeper = f.make_storekeeper()
-        self.manager = f.make_storekeeper("adjustment-keeper")
+        self.manager = f.make_manager("adjustment-ceo")
         self.item = f.make_bulk_item()
 
     def test_posted_document_cannot_be_saved_again(self):

@@ -5,7 +5,8 @@
 <div class="page-head">
   <div><h1>{{ title }}</h1></div>
   <div class="page-actions">
-    {% if item %}<a class="btn btn-ghost" href="{% url 'inventory:item_detail' item.pk %}">بازگشت به کالا</a>
+    {% if purchase_request %}<a class="btn btn-ghost" href="{% url 'inventory:request_line' purchase_request.pk %}">بازگشت به درخواست</a>
+    {% elif item %}<a class="btn btn-ghost" href="{% url 'inventory:item_detail' item.pk %}">بازگشت به کالا</a>
     {% else %}<a class="btn btn-ghost" href="{% url 'inventory:item_list' %}">بازگشت به فهرست</a>{% endif %}
   </div>
 </div>
@@ -19,11 +20,20 @@
 <div class="card editor-card">
   <form class="editor-form" method="post" novalidate>
     {% csrf_token %}
+    {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
     {% for error in form.non_field_errors %}<div class="message message-error">{{ error }}</div>{% endfor %}
     <div class="form-row">
       {% include "partials/_field.html" with field=form.name %}
       {% include "partials/_field.html" with field=form.internal_code %}
-      {% include "partials/_category_picker.html" with field=form.category picker_id="item-category" %}
+      {% if form.category.field.queryset %}
+        {% include "partials/_category_picker.html" with field=form.category picker_id="item-category" %}
+      {% else %}
+        <div class="field has-error">
+          <label>دسته‌بندی کالا <span class="error-text" title="الزامی">*</span></label>
+          <span class="error-text">دسته‌بندی فعالی وجود ندارد. ابتدا یک دسته‌بندی بسازید یا فعال کنید.</span>
+          <a href="{% url 'inventory:categories' %}">مدیریت دسته‌بندی‌ها</a>
+        </div>
+      {% endif %}
       {% include "partials/_field.html" with field=form.item_class %}
       {% include "partials/_field.html" with field=form.condition %}
       {% include "partials/_check.html" with field=form.is_loan %}
@@ -43,14 +53,23 @@
       {% include "partials/_field.html" with field=form.specifications %}
       {% include "partials/_field.html" with field=form.note %}
     </div>
-    {% include "partials/_check.html" with field=form.is_active %}
+    {% if purchase_request %}
+      <div class="form-row">
+        {% include "partials/_field.html" with field=form.purchase_quantity %}
+        {% include "partials/_field.html" with field=form.final_price %}
+        {% include "partials/_field.html" with field=form.vendor_name %}
+      </div>
+      <p class="help-text">کالا پس از ثبت قطعی رسید خرید وارد فهرست انبار می‌شود.</p>
+    {% else %}
+      {% include "partials/_check.html" with field=form.is_active %}
+    {% endif %}
     {% if item %}
       <p class="help-text">سریال کالا (اختصاص خودکار سامانه): <strong>{{ item.serial_number }}</strong></p>
-    {% else %}
+    {% elif not purchase_request %}
       <p class="help-text">سریال کالا پس از ذخیره به‌صورت خودکار توسط سامانه اختصاص می‌یابد.</p>
     {% endif %}
     <hr class="divider">
-    <button type="submit" class="btn btn-primary">ذخیره کالا</button>
+    <button type="submit" class="btn btn-primary">{% if purchase_request %}ارسال پیشنهاد خرید برای متقاضی{% else %}ذخیره کالا{% endif %}</button>
   </form>
   {% if item and user.can_post_inout %}
     <hr class="divider">

@@ -17,12 +17,14 @@ from .models import (
     DocumentLineUnit,
     DocumentStatus,
     DocumentType,
+    GoodsRequest,
     Item,
     ItemClass,
     ItemCondition,
     ItemUnit,
     ItemUnitStatus,
     LineDirection,
+    RequestStatus,
     TrackingMode,
     Unit,
     UnitOfMeasure,
@@ -143,10 +145,11 @@ class ItemForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, pending_purchase_request_id=None, **kwargs):
         from django.db.models import Q
         from .models import Project
         super().__init__(*args, **kwargs)
+        self.pending_purchase_request_id = pending_purchase_request_id
         unit_choices = [(unit.code, unit.name) for unit in Unit.objects.filter(is_active=True)]
         if self.instance.pk and self.instance.unit and self.instance.unit not in {code for code, _ in unit_choices}:
             unit_choices.append((self.instance.unit, self.instance.get_unit_display()))
@@ -155,6 +158,7 @@ class ItemForm(forms.ModelForm):
         self.fields["condition"].required = False
         self.fields["approval_policy"].required = True
         self.fields["category"].required = True
+        self.fields["category"].error_messages["required"] = "دسته‌بندی کالا را انتخاب کنید."
         self.fields["item_class"].required = True
         self.fields["category"].queryset = Category.objects.filter(
             Q(is_active=True) | Q(pk=self.instance.category_id)
@@ -183,6 +187,10 @@ class ItemForm(forms.ModelForm):
             queryset = queryset.exclude(pk=self.instance.pk)
         if queryset.exists():
             raise ValidationError("کالای دیگری با همین کد فنی ثبت شده است.")
+        if GoodsRequest.objects.filter(pending_item_data__internal_code__iexact=code).exclude(
+            status=RequestStatus.REJECTED,
+        ).exclude(pk=self.pending_purchase_request_id).exists():
+            raise ValidationError("این کد فنی به یک خرید در جریان اختصاص دارد.")
         return code
 
     def clean(self):

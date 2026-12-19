@@ -1,11 +1,12 @@
 """آدرس‌های بخش انبار."""
 from django.urls import path
 
-from . import desktop_api, request_views, return_views, search, views
+from . import adjustment_views, clearance, desktop_api, request_views, return_views, search, views
 
 app_name = "inventory"
 
 urlpatterns = [
+    path("clearances/", clearance.clearances, name="clearances"),
     path("desktop-api/session/", desktop_api.session, name="desktop_session"),
     path("desktop-api/notifications/", desktop_api.notifications, name="desktop_notifications"),
     path("desktop-api/notifications/<int:pk>/acknowledge/", desktop_api.acknowledge, name="desktop_acknowledge"),
@@ -22,6 +23,15 @@ urlpatterns = [
     path("requests/<int:pk>/", request_views.case_detail, name="request_detail"),
     path("requests/<int:pk>/print/", request_views.print_case, name="request_print"),
     path("request-lines/<int:pk>/", request_views.detail, name="request_line"),
+    path("request-lines/<int:pk>/chat/", request_views.request_chat_send, name="request_chat_send"),
+    path("request-lines/<int:pk>/finance-chat/", request_views.finance_chat_send, name="finance_chat_send"),
+    path("request-lines/<int:pk>/confirm-delivery/", request_views.confirm_delivery, name="confirm_delivery"),
+    path("request-lines/<int:pk>/purchase-receive/", request_views.purchase_receive, name="purchase_receive"),
+    path("request-lines/<int:pk>/purchase-new-item/", request_views.purchase_new_item, name="purchase_new_item"),
+    path("finance/commitments/", request_views.finance_commitments, name="finance_commitments"),
+    path("adjustments/", adjustment_views.adjustment_list, name="adjustment_list"),
+    path("adjustments/new/", adjustment_views.adjustment_create, name="adjustment_create"),
+    path("adjustments/<int:pk>/", adjustment_views.adjustment_detail, name="adjustment_detail"),
     path("projects/", request_views.projects, name="projects"),
     path("projects/<int:pk>/", request_views.projects, name="project_edit"),
     path("tasks/", request_views.tasks, name="tasks"),

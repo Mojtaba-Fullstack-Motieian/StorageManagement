@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% load wms_extras %}
+{% block title %}درخواست‌های اصلاح موجودی{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>درخواست‌های اصلاح موجودی</h1>
+    <div class="subtitle">هرگونه افزایش یا کاهش دستی موجودی توسط انباردار درخواست و با تأیید مدیرعامل قطعی می‌شود.</div>
+  </div>
+  {% if user.can_post_inout %}
+    <div class="page-actions">
+      <a class="btn btn-primary" href="{% url 'inventory:adjustment_create' %}">+ درخواست جدید اصلاح موجودی</a>
+    </div>
+  {% endif %}
+</div>
+
+<div class="card" style="padding:12px 14px">
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <a class="btn btn-sm {% if status_filter == 'all' %}btn-primary{% else %}btn-ghost{% endif %}" href="?status=all">همه</a>
+    <a class="btn btn-sm {% if status_filter == 'pending' %}btn-primary{% else %}btn-ghost{% endif %}" href="?status=pending">در انتظار تأیید مدیرعامل ({{ pending_count }})</a>
+    <a class="btn btn-sm {% if status_filter == 'approved' %}btn-primary{% else %}btn-ghost{% endif %}" href="?status=approved">تأیید و ثبت‌شده</a>
+    <a class="btn btn-sm {% if status_filter == 'rejected' %}btn-primary{% else %}btn-ghost{% endif %}" href="?status=rejected">ردشده</a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>#</th><th>کالا</th><th>نوع تغییر</th><th class="num">مقدار</th><th>علت</th><th>وضعیت</th><th>تاریخ ثبت</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr>
+            <td>ADJ-REQ-{{ row.pk }}</td>
+            <td>{{ row.item.name }}</td>
+            <td>{{ row.get_direction_display }}</td>
+            <td class="num">{{ row.quantity|qty }} {{ row.item.get_unit_display }}</td>
+            <td class="small">{{ row.reason|truncatechars:60 }}</td>
+            <td><span class="badge {% if row.status == 'approved' %}badge-posted{% elif row.status == 'pending' %}badge-draft{% else %}badge-muted{% endif %}">{{ row.get_status_display }}</span></td>
+            <td class="nowrap">{{ row.created_at|jalali }}</td>
+            <td><a class="btn btn-sm" href="{% url 'inventory:adjustment_detail' row.pk %}">مشاهده / بررسی</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8" class="table-empty">درخواست اصلاح موجودی ثبت نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

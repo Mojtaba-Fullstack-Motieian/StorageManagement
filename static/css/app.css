@@ -375,6 +375,10 @@ textarea.form-input { min-height: 70px; }
 .editor-form .decision-section[data-decision-section="match"] > .help-text { grid-column: 1 / -1; }
 .editor-form .line-card { background: #f8fafc; border-radius: 12px; padding: 18px; }
 .editor-form .line-grid .field:has([data-role="item-filter"]) input { margin-bottom: 6px; }
+.item-search-results:not([hidden]) { display: grid; max-height: 220px; overflow-y: auto; border: 1px solid #cfd8e3; border-radius: 8px; background: #fff; margin-bottom: 6px; }
+.item-search-results button, .item-search-results span { padding: 8px 12px; text-align: right; }
+.item-search-results button { border: 0; background: transparent; font: inherit; cursor: pointer; }
+.item-search-results button:hover, .item-search-results button:focus { background: #edf4fa; }
 .editor-form .btn[type="submit"] { margin-top: 18px; }
 .item-search-main { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
 .item-search-main > .field { flex: 1 1 320px; }
@@ -484,6 +488,66 @@ textarea.form-input { min-height: 70px; }
   gap: 8px;
   flex-wrap: wrap;
   border-radius: 0 0 var(--radius) var(--radius);
+}
+
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 12px;
+  margin-top: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.chat-row {
+  display: flex;
+  width: 100%;
+}
+/* In RTL layout, flex-start is the right side (own messages) and flex-end is the left side (other party). */
+.chat-row.is-mine {
+  justify-content: flex-start;
+}
+.chat-row.is-other {
+  justify-content: flex-end;
+}
+.chat-bubble {
+  max-width: 78%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
+}
+.chat-row.is-mine .chat-bubble {
+  background: #e0f2fe;
+  border-color: #93c5fd;
+  border-top-right-radius: 2px;
+}
+.chat-row.is-other .chat-bubble {
+  background: #ffffff;
+  border-color: var(--border);
+  border-top-left-radius: 2px;
+}
+.chat-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+}
+.chat-text {
+  line-height: 1.6;
+  word-break: break-word;
+}
+.chat-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 @media print {

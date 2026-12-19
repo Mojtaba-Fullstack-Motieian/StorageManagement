@@ -108,6 +108,8 @@
 
 ## ۳. «وظیفه → فایل‌ها» (برای نخواندن کل پروژه)
 
+از مهاجرت `0026_warehouse_controls`، قواعد رزرو، تطبیق خرید، پرداخت، تحویل و تسویه در [راهنمای کنترل‌های انبار](WarehouseControls.md) آمده است. برای این مسیرها، قواعد جدید بر شرح قدیمی گردش اولویت دارند.
+
 اول این جدول را ببینید؛ فقط ستون «بخوانید» را باز کنید.
 
 | اگر وظیفه این است... | بخوانید | معمولاً لازم نیست |
@@ -124,6 +126,8 @@
 | تغییر تاریخ شمسی | `inventory/jalali.py`, `inventory/forms.py` (`JalaliDateField`), فیلتر `wms_extras.jalali` | — |
 | تغییر گزارش‌ها | `inventory/views.py` (`report_stock`, `report_movements`), `inventory/request_views.py` (`events`) | `workflow.py` |
 | امانت، نصب پروژه و مرجوعی | `inventory/return_views.py`, `inventory/models.py` (`GoodsReturn`, `RequestPurpose`), `inventory/services.py` (`post_document`) | فرم سند عمومی |
+| تأیید مصرف، انتقال و تسویه پرسنل | `inventory/custody.py`، `inventory/clearance.py`، `accounts/models.py` | کارکرد |
+| پرداخت و تطبیق خرید | `inventory/purchasing.py`، `inventory/workflow.py`، `inventory/request_views.py` | فرم عمومی سند |
 | تغییر منو/چیدمان | `inventory/context_processors.py`, `templates/base.html`, `static/css/app.css` | — |
 | تغییر راه‌اندازی/تست/DB | `scripts/*`, `config/settings.py`, `requirements*.txt` | کد دامنه |
 | افزودن مسیر جدید | `inventory/urls.py` یا `accounts/urls.py` + ویو + قالب | — |
@@ -176,7 +180,7 @@
 13. **`post_document` دوباره‌فراخوانی روی سند posted بی‌اثر است.**
 14. **هر کالا کد فنی یکتا دارد** (`Item.internal_code`؛ ورودی انباردار) **و سریال خودکار سامانه** (`Item.serial_number`؛ در `Item.save` بعد از اولین ذخیره ست می‌شود، `ITM-{pk:06d}`).
 15. **هر کالا در یک `Category` قرار می‌گیرد** و `item_class` آن `specialized` یا `general` است؛ برای کالای تخصصی مشخصات کامل در فرم و کد مدل سازنده در اعتبارسنجی مدل الزامی است.
-16. **کالای تخصصی پیش از ارسال برای مجوز، باید تأیید مشخصات توسط متقاضی را بگیرد** (وضعیت `spec_review` → `spec_confirmed`)، وگرنه `send_approvals` خطا می‌دهد.
+16. **پیشنهاد کالای عمومی یا تخصصی پیش از ارسال برای مجوز، باید تأیید متقاضی را بگیرد** (وضعیت `spec_review` → `spec_confirmed` یا مسیر جداگانهٔ تأمین جزئی)، وگرنه `send_approvals` خطا می‌دهد.
 17. **تفکیک تأمین جزئی:** اگر انباردار کالایی را با موجودیِ مثبت ولی کمتر از مقدار درخواستی وصل کند، وضعیت `split_review` می‌شود و پیشنهاد «تأمین `available_quantity` از موجودی + خرید `shortfall_quantity`» برای تأیید متقاضی ارسال می‌شود؛ با تأیید متقاضی (`split_confirmed`) و سپس `send_approvals`، قلم موجودی مسیریابی و یک قلم خرید جداگانه (`purchase=True`) در همان پرونده ساخته می‌شود تا مدیر هر دو را جداگانه تأیید کند. اگر موجودی صفر باشد این تفکیک انجام نمی‌شود و مسیر عادی/خرید طی می‌شود.
 18. **واحد شمارش آزاد نیست:** `GoodsRequest.requested_unit` و `Item.unit` فقط از فهرست `Unit` انتخاب می‌شوند (فرم‌های `RequestForm`/`ItemForm` به‌صورت انتخابگر)؛ متن دلخواه پذیرفته نمی‌شود.
 19. **مکان کالا فقط برای انباردار:** `Item.location` متن آزاد (فارسی/انگلیسی با یا بدون عدد) است؛ در فرم کالا فقط انباردار آن را ویرایش می‌کند و در `item_detail`/`item_list` فقط برای `user.can_post_inout` (انباردار) نمایش داده می‌شود و برای مدیرعامل/سایر نقش‌ها پنهان است.
@@ -199,15 +203,12 @@
 employee: ثبت درخواست (RequestCase + GoodsRequest[])   (امضا اجباری؛ پروژه و تسک اجباری)
         ▼
       new
-        ├─(storekeeper: match، کالای عمومی)──► middle ──(middle approve)──► ready ──(deliver)──► delivered
-        │                                          └─(policy=both)──► ceo ──(ceo approve)──► ready
-        ├─(storekeeper: match، کالای تخصصی)──► spec_review ──(requester confirm)──► spec_confirmed
+        ├─(storekeeper: match، کالای عمومی یا تخصصی)──► spec_review ──(requester confirm)──► spec_confirmed
         │                                          │                                    │
         │                                          └─(requester reject)──► spec_rejected │
         │                     (storekeeper: match دوباره یا purchase) ◄───────────────┘
         │   spec_confirmed ──(keeper: send_approvals؛ موجودی کافی)──► middle → ceo → ready
-        │   spec_confirmed ──(keeper: send_approvals؛ موجودی ناکافی)──► split_review
-        ├─(storekeeper: match، کالای عمومی با موجودی ناکافی)──► split_review
+        ├─(storekeeper: match، عمومی یا تخصصی با موجودی آزاد ناکافی و مثبت)──► split_review
         │        split_review ──(requester confirm_split)──► split_confirmed ──(keeper: send_approvals)──►
         │              قلم موجودی → middle/ceo/ready  +  قلم خرید جداگانه → purchase_middle → ceo → purchased (بدون رفت‌وبرگشت مشخصات)
         │        split_review ──(requester reject_split)──► split_rejected ──(keeper: match دوباره)──► split_review
@@ -219,9 +220,10 @@ employee: ثبت درخواست (RequestCase + GoodsRequest[])   (امضا اج�
 
 قواعد کلیدی جریان جدید:
 
-- **کالای تخصصی**: `match` بلافاصله `item.specifications` را با وضعیت `spec_review` برای متقاضی می‌فرستد؛ تا متقاضی `confirm_spec` نکند، انباردار نمی‌تواند برای مجوز بفرستد.
+- **پیشنهاد کالا**: `match` کالای انتخاب‌شده و مقدار آن را در وضعیت `spec_review` برای متقاضی نمایش می‌دهد، مگر اینکه پیشنهاد تأمین جزئی از ابتدا ثبت شود. برای کالای عمومی بدون مشخصات هم نام و مقدار پیشنهادی نمایش داده می‌شود.
 - **رد مشخصات** (`reject_spec` + `requester_note`): وضعیت `spec_rejected` می‌شود و به انبار برمی‌گردد؛ انباردار می‌تواند کالای دیگری `match` کند، مشخصات جدید بفرستد، یا `purchase` کند.
-- **درخواست خرید**: ابتدا `purchase_middle` (تأیید مدیر میانی)، سپس رفت‌وبرگشت مشخصات (`spec_draft`/`spec_review`/`spec_rejected`)، و در پایان `send_approvals` → مدیر میانی → مدیرعامل → `purchased`. سلسله‌مراتب همیشه میانی→عامل رعایت می‌شود.
+- **خرید کالای تعریف‌نشده**: مشخصات کالا و تعداد خرید روی خود درخواست معلق می‌مانند. پس از تأیید متقاضی، مجوز خرید و مراحل مالی طبق گردش عادی طی می‌شوند. ثبت قطعی رسید، کالا و موجودی را در یک تراکنش ایجاد می‌کند. سند خروج فقط مقدار تأییدشده برای تحویل را از موجودی کم می‌کند.
+- **درخواست خرید**: سهم انبار از موجودی آزاد در لحظهٔ ارسال محاسبه می‌شود. موجودی صفر یعنی پیشنهاد خرید کامل به متقاضی. در تأمین ترکیبی فقط سهم انبار رزرو می‌شود. پس از تأیید متقاضی و ارسال برای مجوز، ثبت خروج این سهم مستقل از نتیجهٔ خرید است.
 - **مسیر تأیید از خود کالا**: برای درخواست غیرخرید، `policy` از `Item.approval_policy` خوانده می‌شود و انباردار گزینهٔ انتخاب مجوز را نمی‌بیند. اگر `approval_policy` کالا تعیین نشده باشد، `match`/`send_approvals` خطا می‌دهد و باید ابتدا در صفحهٔ ویرایش کالا تنظیم شود.
 - **ثبت رفت‌وبرگشت**: هر مرحله به‌صورت `AuditEvent` (`matched`, `spec_sent`, `spec_confirmed`, `spec_rejected`) ثبت و در فرم چاپی (`spec_history`) نمایش داده می‌شود.
 - **تفکیک تأمین جزئی**: اگر موجودی کالای انتخابی مثبت ولی کمتر از مقدار درخواستی باشد، `split_review` ساخته می‌شود (`available_quantity` + `shortfall_quantity`) و برای تأیید متقاضی می‌رود. با `confirm_split` و سپس `send_approvals`، قلم موجودی مسیریابی می‌شود و قلم خرید مابقی به‌صورت یک `GoodsRequest` جداگانه (`purchase=True`) در همان پرونده ساخته می‌شود؛ بنابراین مدیر قلم موجودی و قلم خرید را **جداگانه** تأیید/رد می‌کند. `reject_split` + `requester_note` وضعیت را `split_rejected` می‌کند تا انباردار کالای دیگری را وصل کند.
@@ -231,8 +233,8 @@ employee: ثبت درخواست (RequestCase + GoodsRequest[])   (امضا اج�
 
 | action | چه کسی | اثر |
 | --- | --- | --- |
-| `match` | انباردار | اتصال کالا؛ `policy` از `Item.approval_policy` خوانده می‌شود (نه انتخاب انباردار)؛ کالای عمومی → مسیریابی، کالای تخصصی → `spec_review` |
-| `purchase` | انباردار | تبدیل به خرید؛ همیشه `policy=both`؛ نیاز به دلیل؛ → `purchase_middle` |
+| `match` | انباردار | پیشنهاد کالا به متقاضی → `spec_review` یا `split_review`؛ `policy` از `Item.approval_policy` برای مرحلهٔ بعد خوانده می‌شود |
+| `purchase` | انباردار | نام قدیمی اقدام پیشنهاد کالا؛ همان قواعد `match` و الزام انتخاب کالا |
 | `send_spec` | انباردار | ارسال/بازفرست مشخصات پیشنهادی خرید به متقاضی (`spec_draft`/`spec_rejected` → `spec_review`) |
 | `confirm_spec` | متقاضی | تأیید مشخصات ارسالی انبار → `spec_confirmed` |
 | `reject_spec` | متقاضی | رد مشخصات + `requester_note` → `spec_rejected` |
